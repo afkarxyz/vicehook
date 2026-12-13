@@ -1,21 +1,63 @@
 # ViceHook: GTA VI script hook, .asi loader and trainer
 
+## Optional previews
+
+**[Download ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/ViceMenu.asi)** (2.15 MiB) · **[Download VicePreviews-v0.1.0.zip](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/VicePreviews-v0.1.0.zip)** (119.58 MiB)
+
+[Release notes and checksums](https://github.com/afkarxyz/vicehook/releases/tag/previews-v0.1.0) · [中文说明](README.zh-CN.md)
+
+This fork adds a preview panel to ViceMenu. Highlight a vehicle, prop or weapon to see it before selecting it.
+The optional pack covers **13,948 entries**. Click any screenshot to view it at full size.
+
+| Vehicles · 325 | Props · 13,506 | Weapons · 117 |
+|:---:|:---:|:---:|
+| [![ViceMenu showing the digger in Construction](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu showing a wooden bench in Chairs](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu showing the highlighted item's inventory icon](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
+| Spawn → Vehicles | Spawn → Props | Weapons → Give weapons |
+
+**Installation** · Requires [ViceHook 0.9.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.9.0) for Windows x64 and a Windows WebP decoder.
+
+1. Close the game and back up your current `ViceMenu.asi` outside the mods folder.
+2. Put the downloaded `ViceMenu.asi` beside `ViceHook.dll`. Skip this step if your menu already supports previews.
+3. Extract the ZIP into the same mods folder. Check that `VicePreviews` sits beside `ViceMenu.asi`.
+   Keep any combination of `vehicles`, `props` and `weapons` inside it.
+
+Vehicle and prop previews also appear in **Search**, **Favourites** and **Recently spawned**.
+**Garage** shows the base vehicle. Colours and accessories can differ in game.
+ViceMenu works without the pack and skips entries with no image.
+
+<details>
+<summary>Custom images and file names</summary>
+
+| Folder inside `VicePreviews` | File name | Example |
+|---|---|---|
+| `vehicles/` | Model name from the spawn list | `digger.webp` |
+| `props/` | Model name from the spawn list | `prop_am_bench_wood_03a.webp` |
+| `weapons/` | Eight lowercase hexadecimal digits from [weaponlist.h](menu/weaponlist.h), without `0x` | `63701876.webp` |
+
+For custom images, use 400 × 225 pixels. WebP requires a compatible Windows decoder.
+If the WebP file is absent, ViceMenu looks for a PNG with the same name.
+Restart the game after changing images.
+
+</details>
+
+---
+
+## Upstream ViceHook
+
 ![ViceHook: script hook and .asi loader for GTA VI story mode under VIctory, with a full cheat menu](assets/social-preview.png)
 
 [![Release](https://img.shields.io/github/v/release/0x000NULL/vicehook?color=ff3e9a)](https://github.com/0x000NULL/vicehook/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/0x000NULL/vicehook/total?color=2ee6d6)](https://github.com/0x000NULL/vicehook/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30363d)](LICENSE)
 
-**[Download the latest release](https://github.com/0x000NULL/vicehook/releases/latest)** · unzip it and run
+**[Download the latest official ViceHook release](https://github.com/0x000NULL/vicehook/releases/latest)** · unzip it and run
 `install.bat` (or drop two files into `%LOCALAPPDATA%\victory\mods`) · press **F4** (or RB + d-pad right) in game.
 
 Project page, changelog and a checksummed mirror of every release: **[projects.ethanaldrich.net/vicehook](https://projects.ethanaldrich.net/vicehook/)** · how the GTA VI script VM works: [NATIVES.txt](https://projects.ethanaldrich.net/vicehook/NATIVES.txt.html) · all 6,829 natives, search by name or hash: [natives page](https://projects.ethanaldrich.net/vicehook/natives.html)
 
-**Official downloads** come only from this repository's [Releases](https://github.com/0x000NULL/vicehook/releases) and the mirror at [projects.ethanaldrich.net/vicehook](https://projects.ethanaldrich.net/vicehook/), each zip with its `.sha256`. Copies posted anywhere else, and menus built on ViceHook, are not made or checked here: report their problems to whoever published them.
+**Official ViceHook downloads** come only from the upstream project's [Releases](https://github.com/0x000NULL/vicehook/releases) and the mirror at [projects.ethanaldrich.net/vicehook](https://projects.ethanaldrich.net/vicehook/), each zip with its `.sha256`. Copies posted anywhere else, and menus built on ViceHook, are not made or checked here: report their problems to whoever published them.
 
 GTA VI mods that run on ViceHook: **[gta6mods.sh](https://gta6mods.sh)** ([ViceHook's page there](https://gta6mods.sh/m/vicehook)) · built on the ViceHook SDK: **[Kerosene](https://github.com/ACDevkit/Kerosene)** ([kerosene.gg](https://kerosene.gg)), a GTA VI story-mode mod menu and trainer
-
-[中文说明](README.zh-CN.md)
 
 **Also for GTA VI**, by the same author:
 
@@ -206,33 +248,6 @@ isn't found exactly once, its features are off and `ViceHook.log` says which; no
   shake, log position, language (automatic, English, Simplified Chinese), check for a new version at start.
 - **Lua mods** (since 0.9.0): the mods in `scripts\` beside ViceMenu.asi, each with its pages, and **Reload Lua mods**
   (below, "Lua mods").
-
-### Optional previews
-
-Highlight an entry to see its image on the right before you select it. The optional **VicePreviews** pack
-covers 13,948 entries. Click a screenshot to open it at full size.
-
-| Vehicles · 325 | Props · 13,506 | Weapons · 117 |
-|:---:|:---:|:---:|
-| [![ViceMenu showing the digger in Construction](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu showing a wooden bench in Chairs](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu showing the highlighted item's inventory icon](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
-| Spawn → Vehicles | Spawn → Props | Weapons → Give weapons |
-
-Vehicle and prop previews also appear in **Search**, **Favourites** and **Recently spawned**.
-**Garage** shows the base vehicle. Colours, accessories and saved customisations can differ from the image.
-The Weapons list previews individual items, including tools and sports equipment.
-
-**Install the optional pack.** Extract the separate ZIP into your mods folder so `VicePreviews` sits beside
-`ViceMenu.asi`. Keep any combination of the three folders below. ViceMenu works without the pack and skips
-entries with no image. Restart the game after adding or removing files.
-
-| Folder inside `VicePreviews` | File name | Example |
-|---|---|---|
-| `vehicles/` | Model name from the spawn list | `digger.webp` |
-| `props/` | Model name from the spawn list | `prop_am_bench_wood_03a.webp` |
-| `weapons/` | Eight lowercase hexadecimal digits from [weaponlist.h](menu/weaponlist.h), without `0x` | `63701876.webp` |
-
-For custom images, use 400 × 225 pixels. WebP requires a compatible Windows decoder.
-If the WebP file is absent, ViceMenu looks for a PNG with the same name.
 
 ### Settings (ViceMenu.ini)
 

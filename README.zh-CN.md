@@ -1,16 +1,55 @@
 # ViceHook：GTA VI 脚本钩子、.asi 加载器和修改器（中文说明）
 
+## 可选预览
+
+**[下载 ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/ViceMenu.asi)**（2.15 MiB） · **[下载 VicePreviews-v0.1.0.zip](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/VicePreviews-v0.1.0.zip)**（119.58 MiB）
+
+[版本说明和校验值](https://github.com/afkarxyz/vicehook/releases/tag/previews-v0.1.0) · [English](README.md)
+
+此分支为 ViceMenu 添加了预览面板。将光标移到载具、道具或武器条目上，即可在菜单右侧查看图片。可选图片包涵盖 **13,948 个条目**。点击截图可查看原图。
+
+| 载具 · 325 | 道具 · 13,506 | 武器 · 117 |
+|:---:|:---:|:---:|
+| [![ViceMenu 在工程车辆列表中预览挖掘机](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu 在椅子列表中预览木制长椅](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu 显示当前物品的背包图标](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
+| 生成 → 载具 | 生成 → 道具 | 武器 → 给予武器 |
+
+**安装方法** · 需要 Windows x64 版 [ViceHook 0.9.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.9.0) 和 Windows WebP 解码器。
+
+1. 关闭游戏，将原有的 `ViceMenu.asi` 备份到 mods 文件夹之外。
+2. 将下载的 `ViceMenu.asi` 放在 `ViceHook.dll` 旁边。如果菜单已支持预览，可跳过此步。
+3. 将 ZIP 解压到同一个 mods 文件夹，确保 `VicePreviews` 与 `ViceMenu.asi` 位于同一目录。可按需保留 `vehicles`、`props` 和 `weapons` 子文件夹。
+
+**搜索**、**收藏**和**最近生成**也会显示载具和道具的预览。**车库**显示基础车型，游戏中的颜色和配件可能不同。没有图片包时 ViceMenu 仍可正常使用，缺少对应图片的条目不会显示预览。
+
+<details>
+<summary>自定义图片和文件名</summary>
+
+| `VicePreviews` 子文件夹 | 文件名 | 示例 |
+|---|---|---|
+| `vehicles/` | 生成列表中的模型名 | `digger.webp` |
+| `props/` | 生成列表中的模型名 | `prop_am_bench_wood_03a.webp` |
+| `weapons/` | [weaponlist.h](menu/weaponlist.h) 中的键值，用八位小写十六进制数字，不带 `0x` | `63701876.webp` |
+
+自定义图片建议使用 400 × 225 像素。WebP 需要兼容的 Windows 图像解码器。没有 WebP 文件时，ViceMenu 会查找同名 PNG 文件。
+更改图片后请重启游戏。
+
+</details>
+
+---
+
+## ViceHook 上游项目
+
 > 本文是 [英文 README](README.md) 的中文翻译（机器翻译，欢迎母语者指正），内容以英文版为准。如两者不一致，请以英文版为准。
 
 ![ViceHook: script hook and .asi loader for GTA VI story mode under VIctory, with a full cheat menu](assets/social-preview.png)
 
-**[下载最新版本](https://github.com/0x000NULL/vicehook/releases/latest)** · 解压后运行 `install.bat`（或把两个文件
+**[下载 ViceHook 官方最新版本](https://github.com/0x000NULL/vicehook/releases/latest)** · 解压后运行 `install.bat`（或把两个文件
 放进 `%LOCALAPPDATA%\victory\mods`）· 在游戏中按 **F4**（或 RB + 十字键右）。
 
 项目页面、更新日志和每个版本带校验和的镜像：**[projects.ethanaldrich.net/vicehook](https://projects.ethanaldrich.net/vicehook/)** · GTA VI 脚本虚拟机的工作原理：[NATIVES.txt](https://projects.ethanaldrich.net/vicehook/NATIVES.txt.html)（英文）
 · 全部 6,829 个 GTA VI 原生函数，可按名称或哈希搜索：[natives.html](https://projects.ethanaldrich.net/vicehook/natives.html)（英文）
 
-**官方下载**只有本仓库的 [Releases](https://github.com/0x000NULL/vicehook/releases) 和镜像 [projects.ethanaldrich.net/vicehook](https://projects.ethanaldrich.net/vicehook/)，每个 zip 都附有 `.sha256` 校验文件。其他地方转发的副本，以及基于 ViceHook 制作的菜单，都不是本项目制作或检查的：遇到问题请联系其发布者。
+**ViceHook 官方下载**只有上游仓库的 [Releases](https://github.com/0x000NULL/vicehook/releases) 和镜像 [projects.ethanaldrich.net/vicehook](https://projects.ethanaldrich.net/vicehook/)，每个 zip 都附有 `.sha256` 校验文件。其他地方转发的副本，以及基于 ViceHook 制作的菜单，都不是本项目制作或检查的：遇到问题请联系其发布者。
 
 可在 ViceHook 上运行的 GTA VI 模组：**[gta6mods.sh](https://gta6mods.sh)**（[ViceHook 在该站的页面](https://gta6mods.sh/m/vicehook)）
 
@@ -186,29 +225,6 @@ Garage 的 F11；两个模板的 F12；Insert 重载插件。
   中文）、启动时检查新版本。
 - **Lua 模组**（自 0.9.0 起）：ViceMenu.asi 旁边 `scripts\` 中的模组，各有自己的页面，以及 **重新加载 Lua 模组**
   （见下文“Lua 模组”）。
-
-### 可选预览
-
-将光标移到条目上，即可在菜单右侧查看图片，无需先确认选择。可选的 **VicePreviews** 图片包涵盖 13,948 个条目。点击截图可查看原图。
-
-| 载具 · 325 | 道具 · 13,506 | 武器 · 117 |
-|:---:|:---:|:---:|
-| [![ViceMenu 在工程车辆列表中预览挖掘机](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu 在椅子列表中预览木制长椅](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu 显示当前物品的背包图标](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
-| 生成 → 载具 | 生成 → 道具 | 武器 → 给予武器 |
-
-**搜索**、**收藏**和**最近生成**也会显示载具和道具的预览。**车库**显示基础车型，实际颜色、配件和已保存的改装可能与图片不同。
-武器列表支持单个物品的预览，包括工具和运动器材。
-
-**安装可选图片包。** 将单独提供的 ZIP 解压到 mods 文件夹，让 `VicePreviews` 和 `ViceMenu.asi` 位于同一目录。
-下列三个子文件夹可按需保留。没有图片包时 ViceMenu 仍可正常使用，缺少对应图片的条目不会显示预览。增删图片后请重启游戏。
-
-| `VicePreviews` 子文件夹 | 文件名 | 示例 |
-|---|---|---|
-| `vehicles/` | 生成列表中的模型名 | `digger.webp` |
-| `props/` | 生成列表中的模型名 | `prop_am_bench_wood_03a.webp` |
-| `weapons/` | [weaponlist.h](menu/weaponlist.h) 中的键值，用八位小写十六进制数字，不带 `0x` | `63701876.webp` |
-
-自定义图片建议使用 400 × 225 像素。WebP 需要兼容的 Windows 图像解码器。没有 WebP 文件时，ViceMenu 会查找同名 PNG 文件。
 
 ### 设置（ViceMenu.ini）
 
