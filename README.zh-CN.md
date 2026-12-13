@@ -10,7 +10,7 @@
 
 | 载具 · 325 | 道具 · 13,506 | 武器 · 117 |
 |:---:|:---:|:---:|
-| [![ViceMenu 中的白色 Thrax 预览](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu 中的三人沙发预览](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu 显示当前物品的背包图标](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
+| [![ViceMenu 中的白色 Thrax 预览](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu 中的木制长椅预览](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu 显示当前物品的背包图标](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
 | 生成 → 载具 | 生成 → 道具 | 武器 → 给予武器 |
 
 **安装方法** · 需要 Windows x64 版 [ViceHook 0.9.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.9.0) 和 Windows WebP 解码器。
@@ -27,7 +27,7 @@
 | `VicePreviews` 子文件夹 | 文件名 | 示例 |
 |---|---|---|
 | `vehicles/` | 生成列表中的模型名 | `thrax.webp` |
-| `props/` | 生成列表中的模型名 | `prop_am_sofa_20a_3s.webp` |
+| `props/` | 生成列表中的模型名 | `prop_am_bench_wood_03a.webp` |
 | `weapons/` | [weaponlist.h](menu/weaponlist.h) 中的键值，用八位小写十六进制数字，不带 `0x` | `63701876.webp` |
 
 自定义图片建议使用 400 × 225 像素。WebP 需要兼容的 Windows 图像解码器。没有 WebP 文件时，ViceMenu 会查找同名 PNG 文件。
