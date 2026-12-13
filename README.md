@@ -2,7 +2,7 @@
 
 ## Optional previews
 
-**[Download ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/ViceMenu.asi)** (2.15 MiB) · **[Download VicePreviews-v0.1.0.zip](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/VicePreviews-v0.1.0.zip)** (119.58 MiB)
+**[Download ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/ViceMenu.asi)** (2.15 MiB) · **[Download VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/VicePreviews.zip)** (119.58 MiB)
 
 [Release notes and checksums](https://github.com/afkarxyz/vicehook/releases/tag/previews-v0.1.0) · [中文说明](README.zh-CN.md)
 
