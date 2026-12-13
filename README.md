@@ -176,12 +176,7 @@ isn't found exactly once, its features are off and `ViceHook.log` says which; no
   in them unless you turn that off. **Search** across all of them: type part of a name (letters, digits, `-` for
   `_`; words separated by a space must all match), up to 200 results. **Favourites** (Num * or Y on any spawn
   entry adds or removes it, marked `*`) and **Recently spawned** (the last 20).
-- **Optional previews** appear beside the highlighted vehicle, prop or item in Give weapons. Place a
-  `VicePreviews` folder beside `ViceMenu.asi` in the mods folder. Use `vehicles/<model>.webp`, `props/<model>.webp`
-  or `weapons/<key>.webp` inside it. Model names come from the spawn list. Item keys are the eight lowercase
-  hexadecimal digits in `menu/weaponlist.h`, without `0x`. A 400 × 225 image works well. WebP needs a compatible
-  Windows image decoder. PNG also works when the WebP file is absent. Missing images leave the menu unchanged.
-  Garage shows the base model. Restart the game after changing files. Images are supplied separately.
+- [**Optional previews**](#optional-previews) show the highlighted vehicle, prop or inventory item beside the menu.
 - **Prop editor** (Spawn → Prop editor, since 0.8.0): every prop spawned through ViceMenu (from the Props list or a
   loaded set). Pick one, then Left / Right moves it east / west, north / south or up / down (steps of 0.05, 0.25, 1 or
   5 m) and turns it, tilts it or rolls it (steps of 1, 5, 15 or 45 degrees); a moved prop is frozen where you put
@@ -211,6 +206,33 @@ isn't found exactly once, its features are off and `ViceHook.log` says which; no
   shake, log position, language (automatic, English, Simplified Chinese), check for a new version at start.
 - **Lua mods** (since 0.9.0): the mods in `scripts\` beside ViceMenu.asi, each with its pages, and **Reload Lua mods**
   (below, "Lua mods").
+
+### Optional previews
+
+Highlight an entry to see its image on the right before you select it. The optional **VicePreviews** pack
+covers 13,948 entries. Click a screenshot to open it at full size.
+
+| Vehicles · 325 | Props · 13,506 | Weapons · 117 |
+|:---:|:---:|:---:|
+| [![ViceMenu showing the digger in Construction](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu showing a wooden bench in Chairs](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu showing the highlighted item's inventory icon](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
+| Spawn → Vehicles | Spawn → Props | Weapons → Give weapons |
+
+Vehicle and prop previews also appear in **Search**, **Favourites** and **Recently spawned**.
+**Garage** shows the base vehicle. Colours, accessories and saved customisations can differ from the image.
+The Weapons list previews individual items, including tools and sports equipment.
+
+**Install the optional pack.** Extract the separate ZIP into your mods folder so `VicePreviews` sits beside
+`ViceMenu.asi`. Keep any combination of the three folders below. ViceMenu works without the pack and skips
+entries with no image. Restart the game after adding or removing files.
+
+| Folder inside `VicePreviews` | File name | Example |
+|---|---|---|
+| `vehicles/` | Model name from the spawn list | `digger.webp` |
+| `props/` | Model name from the spawn list | `prop_am_bench_wood_03a.webp` |
+| `weapons/` | Eight lowercase hexadecimal digits from [weaponlist.h](menu/weaponlist.h), without `0x` | `63701876.webp` |
+
+For custom images, use 400 × 225 pixels. WebP requires a compatible Windows decoder.
+If the WebP file is absent, ViceMenu looks for a PNG with the same name.
 
 ### Settings (ViceMenu.ini)
 
