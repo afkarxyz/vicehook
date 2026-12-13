@@ -2,9 +2,9 @@
 
 ## 可选预览
 
-**[下载 ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/ViceMenu.asi)**（2.15 MiB） · **[下载 VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/VicePreviews.zip)**（119.58 MiB）
+**[下载 ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/ViceMenu.asi)**（2.15 MiB） · **[下载 VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/VicePreviews.zip)**（119.58 MiB）
 
-[版本说明和校验值](https://github.com/afkarxyz/vicehook/releases/tag/previews-v0.1.0) · [English](README.md)
+[版本说明和校验值](https://github.com/afkarxyz/vicehook/releases/tag/VicePreviews) · [English](README.md)
 
 此分支为 ViceMenu 添加了预览面板。将光标移到载具、道具或武器条目上，即可在菜单右侧查看图片。可选图片包涵盖 **13,948 个条目**。点击截图可查看原图。
 

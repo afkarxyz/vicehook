@@ -2,9 +2,9 @@
 
 ## Optional previews
 
-**[Download ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/ViceMenu.asi)** (2.15 MiB) · **[Download VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/previews-v0.1.0/VicePreviews.zip)** (119.58 MiB)
+**[Download ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/ViceMenu.asi)** (2.15 MiB) · **[Download VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/VicePreviews.zip)** (119.58 MiB)
 
-[Release notes and checksums](https://github.com/afkarxyz/vicehook/releases/tag/previews-v0.1.0) · [中文说明](README.zh-CN.md)
+[Release notes and checksums](https://github.com/afkarxyz/vicehook/releases/tag/VicePreviews) · [中文说明](README.zh-CN.md)
 
 This fork adds a preview panel to ViceMenu. Highlight a vehicle, prop or weapon to see it before selecting it.
 The optional pack covers **13,948 entries**. Click any screenshot to view it at full size.
