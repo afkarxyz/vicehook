@@ -2,7 +2,7 @@
 
 ## Optional previews
 
-**[Download ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/ViceMenu.asi)** (2.15 MiB) · **[Download VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/VicePreviews.zip)** (119.58 MiB)
+**[Download ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/ViceMenu.asi)** (2.15 MiB) · **[Download VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/VicePreviews.zip)** (115.04 MiB)
 
 [Release notes and checksums](https://github.com/afkarxyz/vicehook/releases/tag/VicePreviews) · [中文说明](README.zh-CN.md)
 
@@ -11,7 +11,7 @@ The optional pack covers **13,948 entries**. Click any screenshot to view it at 
 
 | Vehicles · 325 | Props · 13,506 | Weapons · 117 |
 |:---:|:---:|:---:|
-| [![ViceMenu showing the digger in Construction](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu showing a wooden bench in Chairs](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu showing the highlighted item's inventory icon](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
+| [![ViceMenu preview of a white Thrax against a dark grey background](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu preview of a three-seat sofa against a dark grey background](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu showing the highlighted item's inventory icon](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
 | Spawn → Vehicles | Spawn → Props | Weapons → Give weapons |
 
 **Installation** · Requires [ViceHook 0.9.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.9.0) for Windows x64 and a Windows WebP decoder.
@@ -30,8 +30,8 @@ ViceMenu works without the pack and skips entries with no image.
 
 | Folder inside `VicePreviews` | File name | Example |
 |---|---|---|
-| `vehicles/` | Model name from the spawn list | `digger.webp` |
-| `props/` | Model name from the spawn list | `prop_am_bench_wood_03a.webp` |
+| `vehicles/` | Model name from the spawn list | `thrax.webp` |
+| `props/` | Model name from the spawn list | `prop_am_sofa_20a_3s.webp` |
 | `weapons/` | Eight lowercase hexadecimal digits from [weaponlist.h](menu/weaponlist.h), without `0x` | `63701876.webp` |
 
 For custom images, use 400 × 225 pixels. WebP requires a compatible Windows decoder.
