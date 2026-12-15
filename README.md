@@ -1,29 +1,21 @@
-# ViceHook: GTA VI script hook, .asi loader and trainer
+# VicePreviews
 
-## Optional previews
+**[Download VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/VicePreviews.zip)** (115 MiB) · [Release notes and checksum](https://github.com/afkarxyz/vicehook/releases/tag/VicePreviews) · [中文说明](README.zh-CN.md)
 
-**[Download ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/ViceMenu.asi)** (2.15 MiB) · **[Download VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/VicePreviews.zip)** (115.04 MiB)
-
-[Release notes and checksums](https://github.com/afkarxyz/vicehook/releases/tag/VicePreviews) · [中文说明](README.zh-CN.md)
-
-This fork adds a preview panel to ViceMenu. Highlight a vehicle, prop or weapon to see it before selecting it.
-The optional pack covers **13,948 entries**. Click any screenshot to view it at full size.
+This fork hosts **13,948 optional preview images** for ViceMenu. [ViceHook v0.10.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.10.0) and later include preview support. **Keep the official `ViceMenu.asi`.** The ZIP is the only download you need from this fork.
 
 | Vehicles · 325 | Props · 13,506 | Weapons · 117 |
 |:---:|:---:|:---:|
 | [![ViceMenu preview of a white Thrax against a dark grey background](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu preview of a wooden bench against a dark grey background](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu showing the highlighted item's inventory icon](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
 | Spawn → Vehicles | Spawn → Props | Weapons → Give weapons |
 
-**Installation** · Requires [ViceHook 0.9.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.9.0) for Windows x64 and a Windows WebP decoder.
+## Install the image pack
 
-1. Close the game and back up your current `ViceMenu.asi` outside the mods folder.
-2. Put the downloaded `ViceMenu.asi` beside `ViceHook.dll`. Skip this step if your menu already supports previews.
-3. Extract the ZIP into the same mods folder. Check that `VicePreviews` sits beside `ViceMenu.asi`.
-   Keep any combination of `vehicles`, `props` and `weapons` inside it.
+1. Close the game. If needed, install or update [official ViceHook](https://github.com/0x000NULL/vicehook/releases/latest).
+2. Extract `VicePreviews.zip` into the folder containing `ViceMenu.asi`. Check that the `VicePreviews` folder sits beside it.
+3. Start Story Mode and highlight a vehicle, prop or weapon in ViceMenu.
 
-Vehicle and prop previews also appear in **Search**, **Favourites** and **Recently spawned**.
-**Garage** shows the base vehicle. Colours and accessories can differ in game.
-ViceMenu works without the pack and skips entries with no image.
+You can keep any combination of the three image folders. To uninstall, move `VicePreviews` out of the mods folder and restart the game.
 
 <details>
 <summary>Custom images and file names</summary>
@@ -42,7 +34,10 @@ Restart the game after changing images.
 
 ---
 
-## Upstream ViceHook
+[Official ViceHook documentation](https://github.com/0x000NULL/vicehook#readme) · [License](LICENSE) · [Notices](NOTICE.md)
+
+<details>
+<summary>Original ViceHook documentation for this fork's source snapshot</summary>
 
 ![ViceHook: script hook and .asi loader for GTA VI story mode under VIctory, with a full cheat menu](assets/social-preview.png)
 
@@ -712,3 +707,5 @@ so): each fault leaves the game mid-call, and hundreds of them end the game (iss
 MIT for ViceHook's code ([LICENSE](LICENSE)). The native database and `natives.h` are CC BY
 4.0. See [NOTICE.md](NOTICE.md). Not affiliated with Rockstar Games, Take-Two, VIctory or
 Script Hook V.
+
+</details>

@@ -1,25 +1,21 @@
-# ViceHook：GTA VI 脚本钩子、.asi 加载器和修改器（中文说明）
+# VicePreviews
 
-## 可选预览
+**[下载 VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/VicePreviews.zip)**（115 MiB） · [版本说明和校验值](https://github.com/afkarxyz/vicehook/releases/tag/VicePreviews) · [English](README.md)
 
-**[下载 ViceMenu.asi](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/ViceMenu.asi)**（2.15 MiB） · **[下载 VicePreviews.zip](https://github.com/afkarxyz/vicehook/releases/download/VicePreviews/VicePreviews.zip)**（115.04 MiB）
-
-[版本说明和校验值](https://github.com/afkarxyz/vicehook/releases/tag/VicePreviews) · [English](README.md)
-
-此分支为 ViceMenu 添加了预览面板。将光标移到载具、道具或武器条目上，即可在菜单右侧查看图片。可选图片包涵盖 **13,948 个条目**。点击截图可查看原图。
+本仓库为 ViceMenu 提供 **13,948 张可选预览图**。[ViceHook v0.10.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.10.0) 及更新版本已内置预览功能。**请保留官方的 `ViceMenu.asi`。** 从本仓库下载图片包即可。
 
 | 载具 · 325 | 道具 · 13,506 | 武器 · 117 |
 |:---:|:---:|:---:|
 | [![ViceMenu 中的白色 Thrax 预览](assets/previews/vehicles.jpg)](assets/previews/vehicles.jpg) | [![ViceMenu 中的木制长椅预览](assets/previews/props.jpg)](assets/previews/props.jpg) | [![ViceMenu 显示当前物品的背包图标](assets/previews/weapons.jpg)](assets/previews/weapons.jpg) |
 | 生成 → 载具 | 生成 → 道具 | 武器 → 给予武器 |
 
-**安装方法** · 需要 Windows x64 版 [ViceHook 0.9.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.9.0) 和 Windows WebP 解码器。
+## 安装预览图包
 
-1. 关闭游戏，将原有的 `ViceMenu.asi` 备份到 mods 文件夹之外。
-2. 将下载的 `ViceMenu.asi` 放在 `ViceHook.dll` 旁边。如果菜单已支持预览，可跳过此步。
-3. 将 ZIP 解压到同一个 mods 文件夹，确保 `VicePreviews` 与 `ViceMenu.asi` 位于同一目录。可按需保留 `vehicles`、`props` 和 `weapons` 子文件夹。
+1. 关闭游戏。如有需要，请安装或更新[官方 ViceHook](https://github.com/0x000NULL/vicehook/releases/latest)。
+2. 将 `VicePreviews.zip` 解压到 `ViceMenu.asi` 所在的文件夹，确保 `VicePreviews` 文件夹与 `ViceMenu.asi` 位于同一目录。
+3. 启动故事模式，在 ViceMenu 中选中载具、道具或武器即可查看预览。
 
-**搜索**、**收藏**和**最近生成**也会显示载具和道具的预览。**车库**显示基础车型，游戏中的颜色和配件可能不同。没有图片包时 ViceMenu 仍可正常使用，缺少对应图片的条目不会显示预览。
+可以按需保留三个图片子文件夹中的任意组合。如需卸载，请将 `VicePreviews` 移出 mods 文件夹并重启游戏。
 
 <details>
 <summary>自定义图片和文件名</summary>
@@ -37,7 +33,10 @@
 
 ---
 
-## ViceHook 上游项目
+[ViceHook 官方文档](https://github.com/0x000NULL/vicehook#readme) · [许可证](LICENSE) · [第三方声明](NOTICE.md)
+
+<details>
+<summary>本分支对应的 ViceHook 原版文档</summary>
 
 > 本文是 [英文 README](README.md) 的中文翻译（机器翻译，欢迎母语者指正），内容以英文版为准。如两者不一致，请以英文版为准。
 
@@ -446,3 +445,5 @@ GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD here &0 &1
 
 ViceHook 的代码采用 MIT 许可证（[LICENSE](LICENSE)）。原生函数数据库和 `natives.h` 采用 CC BY 4.0。见
 [NOTICE.md](NOTICE.md)。与 Rockstar Games、Take-Two、VIctory 或 Script Hook V 无关。
+
+</details>
