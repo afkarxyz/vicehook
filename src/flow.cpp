@@ -4,7 +4,9 @@
 // runs the game's own flow jump (plan a path to target nodes and play it, over many frames). Layouts and offsets are
 // for build 1.0.2.1 only; they come from decoding the script programs (story000_script.rpf) and the VM (notes in
 // gta6-save-editor research/pso: findings/jumpcall.md and jumpruntime.md for the controller). Run in game on
-// 2026-12-02 except "flow jump" and "flow arm": "flow" reports before it acts.
+// 2026-12-02 except "flow arm" ("flow jump" verified live on 2026-12-12 under VODKA 0.6.1, issue #20: jumping
+// triggers real SARC0015 autosaves of the jumped chapter state, and jumping out of an active mission does not
+// cleanly tear down the running mission script, so jump from free roam). "flow" reports before it acts.
 //   flow                    status: program, runner, active node count
 //   flow active [N]         the first N active node ids
 //   flow finished [N]       the first N ids in the flow state's finished dictionary
@@ -20,14 +22,17 @@
 //   flow stop | flow start  StopFlow / StartFlow
 //   flow jump NODE [NODE...] [flags=N] [restart=0|1] [timeout=FRAMES]   StopFlow, then the game's jump to those
 //                           nodes (flags 30, restart 1, timeout 18000 by default); flowTick reports how it ended,
-//                           with what the job waits on every 600 frames while it runs (findings/ticker.md, instance.md)
+//                           with what the job waits on every 600 frames while it runs (findings/ticker.md, instance.md).
+//                           Triggers real autosaves (back up saves first); jump from free roam, not mid-mission.
 #define VICEHOOK_BUILDING
 #include <windows.h>
 #include <intrin.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <atomic>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -36,7 +41,6 @@
 
 namespace {
 
-constexpr uint32_t kBuild = 1794606036;
 constexpr uint32_t kLib = 0x08D17348;                     // shared runtime program (file 973ba46b8bfc304b)
 constexpr uint32_t kRunnerType = 15749, kStateType = 19552, kProviderType = 14843;  // its type indexes
 constexpr uint32_t kPostNodeEvent = 0x6E49F6;             // runner method PostNodeEvent(NodeEvent), code offset
@@ -255,7 +259,7 @@ void scanHeaps(F&& fn) {
 // Scans the heaps for an object of the runner type whose state and provider check out.
 Flow findFlow() {
     Flow f;
-    if (getGameVersion() != kBuild) return f.why = "flow only knows build 1.0.2.1", f;  // the script programs' layout
+    if (!storyLayoutKnown()) return f.why = "flow does not know this game build's programs", f;  // their layout
     if (std::string off = patternNeed({P_SCRIPT_CALL, P_OLD_SPACE, P_YOUNG_SPACE}); !off.empty())
         return f.why = "flow is " + off, f;
     f.thread = scriptThread(&f.tls);
@@ -543,7 +547,7 @@ void startJump(const Flow& f, uint64_t ctl, const std::vector<uint64_t>& ids, ui
     if (!is(set, rec) || q64(set + 24) != cmp || (q64(cmp) & kHeaderMask) != cmpHeader)
         return fail("the set or its comparer changed while it was built (a GC?)");
     say("Jump: set " + hex(set) + " with " + std::to_string(ids.size()) + " ids, flags " + std::to_string(flags) +
-            ", restart " + std::to_string(restart),
+            ", restart " + std::to_string(restart) + " (triggers real autosaves; jump from free roam)",
         true);
     uint64_t task = 0;
     if (!(e = call(f.thread, f.prog, kJump, {ctl, set, flags, kNoToken, restart}, &task)).empty())
@@ -729,9 +733,182 @@ void armTick() {
     }
 }
 
+// For the SDK's state exports: the runner the console uses (the one with the most active nodes) and, when CTL is
+// asked for, its controller on a thread that may call it. "" or why not.
+std::string storyFlow(Flow& f, uint64_t* ctl) {
+    f = findFlow();
+    size_t best = 0;
+    for (auto& [obj, st] : f.found) {
+        size_t n = entries(q64(st + kActive)).size();
+        if (!f.runner || n > best) f.runner = obj, f.state = st, best = n;
+    }
+    if (!f.runner) return f.why;
+    if (!ctl) return "";
+    for (uint64_t c : f.objs[kCtls])
+        if (!*ctl && ctlOk(f.prog, c, f.runner)) *ctl = c;
+    if (!*ctl) return "no flow controller (08d17348:T17881) of this runner checks out";
+    if (!libProgram(f.thread, true)) return "the current script thread doesn't run the story program; try again";
+    return g_vmSuspect ? "refused: an earlier script call faulted, the script thread is suspect" : "";
+}
+
+// IsRunning as 1 or 0, -1 when the call failed. No log lines, unlike running(): plugins ask this over and over.
+int isRunning(const Flow& f, uint64_t ctl) {
+    FnRef fn{kIsRunning, 0, f.prog};
+    uint64_t r = 0;
+    return scriptCall(f.thread, &fn, 1, &ctl, &r, 1) ? -1 : static_cast<uint8_t>(r) ? 1 : 0;
+}
+
+// Logs why an export failed when the reason is not the one it gave last ("" = it worked). True when it failed.
+bool exportFailed(std::string& last, const char* fn, const std::string& why) {
+    if (why != last && !why.empty()) vhLog("%s: %s", fn, why.c_str());
+    last = why;
+    return !why.empty();
+}
+
+// ---- Phone apps (phoneAppAdd) -----------------------------------------------
+// The home screen's tiles are a list the cellphone script builds each time the phone opens, in a field of the
+// UiHomeScreenApp object, and announces to the UI with _0x635B9DBEC306DF1D(address of a field), once per field it
+// sets. Measured in game on Xbox Series 1.0.2.1 (the method is the one FruitBasket documents for the PS5 build):
+//   list  {type, data, u32 count, u32 version}
+//   data  {.., u32 length at +8, .., elements from +0x28}, room for 16
+//   box   {type, tile}                       one per element
+//   tile  {type, u32 app id, u32 label, u64 icon, flags}   icon = name64 of the tiled texture's name
+// A tile of our own is one more tile and box, made with the VM's newobj and put at the end once the script has added
+// its last one (SETTINGS): the UI then draws it and gives it focus like the others, and ITEM_FOCUSED on the CELLPHONE
+// channel carries its id. The game names and launches only the apps of its own table: an unknown id has no name
+// pill and LaunchFocusedApp opens nothing.
+constexpr uint64_t kFieldChanged = 0x635B9DBEC306DF1Dull;
+constexpr uint32_t kSettingsApp = 0xA4FEB6F7;  // joaat("settings")
+constexpr int kMaxPhoneApps = 6;
+constexpr uint32_t kPhoneQuiet = 20000;  // notices with a tile added and no list seen before the log says so
+struct PhoneApp { uint32_t id; uint64_t icon; int shown; };
+// A watcher runs on the game thread whose script made the call, beside the script thread: g_phoneMx holds all of the
+// below but the two atomics. The watcher only tries the lock (a second notice meanwhile is let pass).
+std::mutex g_phoneMx;
+PhoneApp g_phoneApps[kMaxPhoneApps];
+std::atomic<int> g_phoneAppN{0};
+uint64_t g_phoneField = 0;           // where the list was last found: the field's object is new for each phone open
+std::atomic<uint64_t> g_phoneAnnounce{0};  // a field to announce again from flowTick (no natives inside a watcher)
+bool g_phoneBuilding = false;        // a list not yet ending in SETTINGS was seen: this open's list is a new one
+bool g_phoneSaid = false;
+uint32_t g_phoneNotices = 0;         // since the first tile was added, while no list has been seen
+
+struct PhoneList { uint64_t list, data, lastTile, boxType, countCell; uint32_t count, cap, lastId; bool ours; };
+bool heapPtr(uint64_t v) { return v > 0x10000 && !(v & 7) && !(v >> 47); }
+
+// Whether LIST reads as the app list: every element a box of one type holding a tile of one type.
+bool phoneList(uint64_t list, PhoneList& s) {
+    uint64_t l[3], d[2], box[2], tile[2], tileType = 0;
+    if (!heapPtr(list) || !rd(list, l, sizeof(l)) || !heapPtr(l[1]) || !rd(l[1], d, sizeof(d))) return false;
+    uint32_t count = static_cast<uint32_t>(l[2]), cap = static_cast<uint32_t>(d[1]);
+    if (count < 1 || cap > 64 || count > cap) return false;
+    s = {list, l[1], 0, 0, l[2], count, cap, 0, false};
+    for (uint32_t i = 0; i < count; i++) {
+        if (!rd(l[1] + 0x28 + 8ull * i, box, 8) || !heapPtr(box[0]) || !rd(box[0], box, sizeof(box)) || !heapPtr(box[1]) ||
+            !rd(box[1], tile, sizeof(tile)))
+            return false;
+        if (i && ((box[0] & kHeaderMask) != s.boxType || (tile[0] & kHeaderMask) != tileType)) return false;
+        s.boxType = box[0] & kHeaderMask, tileType = tile[0] & kHeaderMask, s.lastTile = box[1];
+        s.lastId = static_cast<uint32_t>(tile[1]);
+        for (int a = 0; a < g_phoneAppN; a++) s.ours |= g_phoneApps[a].id == s.lastId;
+    }
+    return true;
+}
+
+void phoneSay(const char* why) {
+    if (!g_phoneSaid) vhLog("phone apps: %s (logged once)", why);
+    g_phoneSaid = true;
+}
+
+// The watcher's own cost with perf_log, logged every 10 s; both under g_phoneMx.
+PerfStat g_phonePerf;
+double g_phonePerfSince = 0;
+struct PhonePerf {
+    double t0;
+    ~PhonePerf() {
+        if (t0 == 0) return;
+        const double t = perfMs();
+        g_phonePerf.add(t - t0);
+        if (g_phonePerfSince == 0) g_phonePerfSince = t0;
+        if (t - g_phonePerfSince < 10000) return;
+        vhLog("perf: phone apps watcher, %.0f s: %ld notices looked at, %.2f ms in all, avg %.4f ms, max %.3f",
+              (t - g_phonePerfSince) / 1000.0, g_phonePerf.n, g_phonePerf.sum, g_phonePerf.avg(), g_phonePerf.max);
+        g_phonePerf = PerfStat();
+        g_phonePerfSince = t;
+    }
+};
+
+// After each "field changed" notice of a game script: find the list next to the announced cell, and when it is
+// complete and has none of ours, add ours. Any check that fails leaves the game's memory as it was.
+void phoneWatch(uint64_t, const uint64_t* args, int argc, const uint64_t*) {
+    if (!g_phoneAppN.load(std::memory_order_relaxed) || argc < 1 || !heapPtr(args[0])) return;
+    std::unique_lock<std::mutex> lock(g_phoneMx, std::try_to_lock);
+    if (!lock.owns_lock() || !g_phoneAppN) return;
+    PhonePerf perf{g_perfLog.load(std::memory_order_relaxed) ? perfMs() : 0};
+    const uint64_t youngAt = reinterpret_cast<uint64_t>(pattern(P_YOUNG_SPACE).at);
+    uint64_t around[65], field = 0, young = q64(youngAt);
+    auto isYoung = [&](uint64_t p) { return p >= young && p - young < kYoungSize; };
+    PhoneList s{};
+    // The script announces every field of the UI's objects here, many times a second: only a cell that points into
+    // the young space is looked at (a list being built is young), so most notices cost the one read of AROUND.
+    if (rd(args[0] - 0x100, around, sizeof(around)))
+        for (int i = 0; i < 65 && !field; i++)
+            if (isYoung(around[i]) && phoneList(around[i], s)) field = args[0] - 0x100 + 8ull * i;
+    if (field && g_phoneField && field != g_phoneField && q64(g_phoneField) == s.list) field = g_phoneField;
+    if (!field) {
+        if (!g_phoneField && ++g_phoneNotices == kPhoneQuiet)
+            phoneSay("no app list seen yet in 20000 UI notices: the phone was not opened, or its list is not as expected");
+        return;
+    }
+    g_phoneField = field;
+    if (s.lastId != kSettingsApp) g_phoneBuilding = true;
+    if (!g_phoneBuilding || s.ours || s.lastId != kSettingsApp) return;
+    g_phoneBuilding = false;
+    uint64_t last[4];
+    if (g_vmSuspect || !rd(s.lastTile, last, sizeof(last))) return;
+    const uint64_t tileType = last[0] & kHeaderMask;
+    // The new tile and box are held only here until they are in the list: a collection would free or move them, so
+    // nothing is written when the heap's collection count changed while they were made (as flowJump does).
+    uint64_t block = reinterpret_cast<uint64_t>(vhGameBlock()), collections = block ? q64(block + kTlsHeap) + kHeapCollections : 0;
+    if (!block || !readable(collections, 8)) return phoneSay("the VM heap's collection count is not readable, nothing added");
+    int added = 0;
+    for (int a = 0; a < g_phoneAppN; a++) {
+        const uint64_t gc0 = q64(collections);
+        uint64_t tile = newObj(tileType), box = tile ? newObj(s.boxType) : 0;
+        young = q64(youngAt);
+        if (tile && box && q64(collections) != gc0) {  // the field's young object may have moved too: the next open tries
+            phoneSay("a garbage collection ran while a tile was made, nothing added this time");
+            break;
+        }
+        // The allocations may have collected and moved things: read the list again through the field. Plain stores
+        // are right only while everything written to is young (an old object would need the VM's card mark).
+        PhoneList t{};
+        if (!tile || !box || !phoneList(q64(field), t) || t.count != s.count + added || t.count >= t.cap ||
+            (box > tile ? box - tile < 0x20 : tile - box < 0x10) || !isYoung(tile) || !isYoung(box) || !isYoung(t.list) ||
+            !isYoung(t.data) || (q64(tile) & kHeaderMask) != tileType || (q64(box) & kHeaderMask) != s.boxType) {
+            phoneSay("the app list was not as expected after allocating, nothing added");
+            break;
+        }
+        const uint64_t id = g_phoneApps[a].id, counted = (((t.countCell >> 32) + 1) << 32) | (t.count + 1);
+        if (!wr(tile + 8, &id, 8) || !wr(tile + 16, &g_phoneApps[a].icon, 8) || !wr(tile + 24, &last[3], 8) ||
+            !wr(box + 8, &tile, 8) || !wr(t.data + 0x28 + 8ull * t.count, &box, 8) || !wr(t.list + 16, &counted, 8)) {
+            phoneSay("writing a tile failed");
+            break;
+        }
+        g_phoneApps[a].shown++;
+        added++;
+    }
+    if (added) g_phoneAnnounce = field;
+}
+
 }  // namespace
 
 void flowTick() {
+    if (uint64_t field = g_phoneAnnounce.exchange(0)) {  // tiles were added: tell the UI, as the script does
+        uint64_t ret[4] = {};
+        NativeContext c{&field, ret, 1, 4};
+        if (void* h = nativeHandler(kFieldChanged)) runHandler(h, &c);
+    }
     armTick();
     // The stats-bus result one frame after B348, as the game's jump does (17ca1d94 f_124BBA 0x124D03..0x124DDF);
     // "flow pass" runs in the console fiber earlier in the same tick, so the first tick only arms it.
@@ -791,7 +968,7 @@ void flowTick() {
 std::string storyCash() {
     constexpr uint32_t kCheatProgram = 0xC3607FD5, kCheatType = 829, kCashBody = 0x40FF1;
     constexpr uint32_t kCheatCtx = 8 + 576, kCtxTypes[] = {422, 14017};
-    if (getGameVersion() != kBuild) return "cash only knows build 1.0.2.1";
+    if (!storyLayoutKnown()) return "cash does not know this game build's programs";
     if (std::string off = patternNeed({P_SCRIPT_CALL, P_OLD_SPACE, P_YOUNG_SPACE}); !off.empty())
         return "cash is " + off;
     uint64_t thread = scriptThread();
@@ -836,6 +1013,53 @@ VH_API int flowRun(const char* line, char* out, int cap) {
     }
     if (out && cap > 0) snprintf(out, static_cast<size_t>(cap), "%s", all.c_str());
     return ok;
+}
+
+VH_API BOOL getFlowState(VhFlow* out) {
+    static std::string last;
+    if (!out) return FALSE;
+    *out = {};
+    Flow f;
+    uint64_t ctl = 0;
+    std::string why = storyFlow(f, &ctl);
+    int run = why.empty() ? isRunning(f, ctl) : -1;
+    if (why.empty() && run < 0) why = "IsRunning could not be called";
+    if (exportFailed(last, "getFlowState", why)) return FALSE;
+    *out = {run, q8(f.runner + kRunnerTicking) != 0, q8(ctl + kCtlBusy) != 0, static_cast<int>(activeNodes(f).size())};
+    return TRUE;
+}
+
+VH_API BOOL setFlowRunning(BOOL run) {
+    static std::string last;
+    // StopFlow clears the runner's ticking byte too (seen in game 2026-12-14), so a start after our own stop would look
+    // like a start under a mission: this says we stopped a ticking flow. Gone once the flow is seen running again.
+    static bool stoppedHere;
+    Flow f;
+    uint64_t ctl = 0;
+    std::string why = storyFlow(f, &ctl);
+    int now = why.empty() ? isRunning(f, ctl) : -1;
+    if (now == 1) stoppedHere = false;  // started again by anyone (the console, a jump, a load): not ours any more
+    const bool ticking = why.empty() && q8(f.runner + kRunnerTicking) != 0;
+    if (why.empty() && now < 0) why = "IsRunning could not be called";
+    else if (why.empty() && now == (run ? 1 : 0)) return exportFailed(last, "setFlowRunning", ""), TRUE;
+    else if (why.empty() && (g_jump.on || q8(ctl + kCtlBusy))) why = "a flow jump is running: refused";
+    else if (why.empty() && run && !stoppedHere && !ticking)
+        why = "the runner is paused (a mission is probably in progress): StartFlow refused";
+    if (exportFailed(last, "setFlowRunning", why)) return FALSE;
+    std::string e = call(f.thread, f.prog, run ? kStartFlow : kStopFlow, {ctl});
+    now = e.empty() ? isRunning(f, ctl) : -1;
+    vhLog("setFlowRunning: %s %s, IsRunning %d", run ? "StartFlow" : "StopFlow", e.empty() ? "done" : e.c_str(), now);
+    if (e.empty()) stoppedHere = !run && now == 0 && ticking;  // stopped under a mission: its start stays refused
+    return now == (run ? 1 : 0);
+}
+
+VH_API int getFlowActiveNodes(uint32_t* out, int cap) {
+    static std::string last;
+    Flow f;
+    if (exportFailed(last, "getFlowActiveNodes", storyFlow(f, nullptr))) return -1;
+    std::vector<Active> act = activeNodes(f);
+    for (int i = 0; out && i < cap && i < static_cast<int>(act.size()); i++) out[i] = act[i].node;
+    return static_cast<int>(act.size());
 }
 
 std::vector<std::pair<std::string, bool>> flowCommand(const std::vector<std::string>& t) {
@@ -938,7 +1162,10 @@ std::vector<std::pair<std::string, bool>> flowCommand(const std::vector<std::str
                 ids.push_back(v);
             }
             if (bad || ids.empty() || restart > 1 || flags > 0xFFFFFFFF)
-                return out.push_back({"flow jump NODE [NODE...] [flags=30] [restart=0|1] [timeout=18000]", false}), out;
+                return out.push_back({"flow jump NODE [NODE...] [flags=30] [restart=0|1] [timeout=18000]   "
+                                      "(triggers real autosaves: back up saves first; jump from free roam)",
+                                      false}),
+                       out;
             if (g_jump.on) return out.push_back({"a jump is still being watched: wait for its result", false}), out;
             startJump(f, ctl, ids, flags, restart, timeout, out);
         }
@@ -1020,4 +1247,43 @@ std::vector<std::pair<std::string, bool>> flowCommand(const std::vector<std::str
         vhLog("flow post node %08llX kind %llu port %08llX -> %s", node, kind, port, x ? "fault" : "ok");
     }
     return out;
+}
+
+VH_API BOOL phoneAppAdd(uint32_t id, uint64_t icon) {
+    if (!id || !patternNeed({P_NEWOBJ, P_YOUNG_SPACE}).empty()) return FALSE;
+    std::lock_guard<std::mutex> lock(g_phoneMx);
+    for (int a = 0; a < g_phoneAppN; a++)
+        if (g_phoneApps[a].id == id) return g_phoneApps[a].icon = icon, TRUE;
+    if (g_phoneAppN == kMaxPhoneApps || !nativeWatch(kFieldChanged, &phoneWatch)) return FALSE;
+    g_phoneApps[g_phoneAppN] = {id, icon, 0};
+    g_phoneAppN++;
+    return TRUE;
+}
+
+VH_API BOOL phoneAppRemove(uint32_t id) {
+    std::lock_guard<std::mutex> lock(g_phoneMx);
+    for (int a = 0; a < g_phoneAppN; a++)
+        if (g_phoneApps[a].id == id) return g_phoneApps[a] = g_phoneApps[g_phoneAppN - 1], g_phoneAppN--, TRUE;
+    return FALSE;
+}
+
+VH_API int phoneAppShown(uint32_t id) {
+    std::lock_guard<std::mutex> lock(g_phoneMx);
+    for (int a = 0; a < g_phoneAppN; a++)
+        if (g_phoneApps[a].id == id) return g_phoneApps[a].shown;
+    return -1;
+}
+
+// reloadPlugins: the plugins that added the tiles are about to be unloaded (watchersDrop takes the watcher).
+void phoneAppsDrop() {
+    std::lock_guard<std::mutex> lock(g_phoneMx);
+    g_phoneAppN = 0, g_phoneAnnounce = 0, g_phoneNotices = 0;
+}
+
+// selftest: how many tiles LIST holds as the app list (0 when it does not read as one), and the last one's id.
+int phoneListCount(uint64_t list, uint32_t* lastId) {
+    PhoneList s{};
+    if (!phoneList(list, s)) return 0;
+    if (lastId) *lastId = s.lastId;
+    return static_cast<int>(s.count);
 }

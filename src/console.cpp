@@ -1,4 +1,4 @@
-// The in-game native console. ` (the key left of 1) opens it; type a native's
+// The in-game native console. ` (the key left of 1, or ViceHook.ini's console_key) opens it; type a native's
 // name and its arguments and the result shows. Every line and result also goes
 // to ViceConsole.log, so trying out unnamed natives leaves a record to name
 // them from. Keys don't reach the game or plugins while it is open.
@@ -238,6 +238,27 @@ void paste() {
     CloseClipboard();
 }
 
+}  // namespace
+
+VH_API int keyToText(DWORD vk, char* out, int cap) {
+    if (out && cap > 0) *out = 0;
+    BYTE state[256] = {};
+    for (int k : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU})
+        if (keyDownRaw(k)) state[k] = 0x80;
+    wchar_t w[8];
+    // Flag 4: leave the keyboard's dead-key state alone (Windows 10 1607+).
+    int n = ToUnicode(vk, MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), state, w, 8, 4);
+    if (n <= 0) return 0;
+    char b[32];
+    int m = WideCharToMultiByte(CP_UTF8, 0, w, n, b, sizeof(b) - 1, nullptr, nullptr);
+    if (m <= 0 || static_cast<unsigned char>(b[0]) < 0x20) return 0;
+    b[m] = 0;
+    if (out && cap > 0) snprintf(out, static_cast<size_t>(cap), "%s", b);
+    return m;
+}
+
+namespace {
+
 void edit(int vk) {
     bool ctrl = keyDownRaw(VK_CONTROL), alt = keyDownRaw(VK_MENU);
     switch (vk) {
@@ -281,16 +302,9 @@ void edit(int vk) {
         if (vk == 'V') paste();
         return;
     }
-    BYTE state[256] = {};
-    for (int k : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU})
-        if (keyDownRaw(k)) state[k] = 0x80;
-    wchar_t w[8];
-    // Flag 4: leave the keyboard's dead-key state alone (Windows 10 1607+).
-    int n = ToUnicode(vk, MapVirtualKeyW(vk, MAPVK_VK_TO_VSC), state, w, 8, 4);
-    if (n <= 0) return;
     char b[32];
-    int m = WideCharToMultiByte(CP_UTF8, 0, w, n, b, sizeof(b), nullptr, nullptr);
-    if (m <= 0 || static_cast<unsigned char>(b[0]) < 0x20) return;
+    int m = keyToText(static_cast<DWORD>(vk), b, sizeof(b));
+    if (m <= 0) return;
     g_input.insert(g_cursor, b, m);
     g_cursor += m;
     updateSuggestions();
@@ -345,7 +359,6 @@ bool lookup(const std::string& word, char type, uint64_t out[2]) {
 
 // pin / unpin: keep a task object a native returned alive through the engine's own strong-handle
 // helpers (docs/SPAWNING.md §2). Not natives: found by pattern (patterns.cpp), off without them.
-constexpr uint32_t kTypesBuild = 1794606036;  // the build whose program layout tasktypes reads
 uint64_t g_pins[8][4];   // the 32-byte holders; the first dword is the handle id, 0 when free
 uint64_t g_pinned[8];    // the object each holds
 
@@ -409,7 +422,7 @@ uint64_t currentProgram() { return vhScriptProgram(); }
 // tasktypes [token]: the program's type ranges (24-byte entries: +0x00 module, +0x10 first token, +0x14 end),
 // or the 136-byte type record a token selects. Read-only.
 void taskTypes(const std::vector<std::string>& t) {
-    if (getGameVersion() != kTypesBuild) return print("tasktypes only knows build 1.0.2.1", kErr);
+    if (!storyLayoutKnown()) return print("tasktypes does not know this game build's programs", kErr);
     uint64_t prog = currentProgram();
     uint64_t tab = 0;
     uint32_t count = 0;
@@ -478,6 +491,7 @@ void spawn(const std::vector<std::string>& t) {
 }
 
 void help() {
+    const std::string reload = "reload                reload the plugins (reload key: " + hookKeyText(VH_KEY_RELOAD) + ")";
     for (const char* s : {
              "NAME args...      call a native, e.g. SET_CLOCK_TIME 12 0 0  or  GET_ENTITY_COORDS me false",
              "   args: numbers, true/false, \"text\" (its hash), me, veh, here (your position), x y z for a",
@@ -498,10 +512,11 @@ void help() {
              "flow arm NODE... [code=N] | flow arm [clear]   pass each node on the first frame it can be passed",
              "cash              run the story cheat playercash (+$250,000, as far as the carried cash has room)",
              "flow ctl | stop | start | jump NODE... [flags=30] [restart=1] [timeout=18000]   flow controller:",
-             "   status, StopFlow / StartFlow, the game's flow jump (its outcome shows when it ends, frames later)",
+             "   status, StopFlow / StartFlow, the game's flow jump (triggers real autosaves: back up saves first;",
+             "   jump from free roam, not mid-mission; its outcome shows when it ends, frames later)",
              "trace count [seconds] count calls to every native (default 10 s); trace: status; untrace: stop",
              "trace find V1 V2 ...  log every game call that passes or gets back one of these u32 values",
-             "reload                reload the plugins (also the Insert key)",
+             reload.c_str(),
              "overlayshot           save the overlay's next frame (menus, notifications) as ViceOverlay.png",
              "# text                a note in ViceConsole.log      clear: empty this screen",
          })
@@ -645,8 +660,9 @@ void draw() {
     drawRect(0, 0, 1, kH, 0x0B0E14F0);
     drawRect(0, kH, 1, 0.003f, kAccent);
     drawText("VICEHOOK CONSOLE", 0.01f, 0.008f, 0.016f, kAccent, 0);
-    drawText("help lists the commands   Tab completes   Up/Down history   PgUp/PgDn scroll   ` or Esc closes",
-             0.99f, 0.008f, 0.014f, kDim, 2);
+    const std::string keys = "help lists the commands   Tab completes   Up/Down history   PgUp/PgDn scroll   " +
+                             hookKeyText(VH_KEY_CONSOLE) + " or Esc closes";
+    drawText(keys.c_str(), 0.99f, 0.008f, 0.014f, kDim, 2);
     int rows = static_cast<int>((kH - 0.085f) / kLine);
     int last = static_cast<int>(g_lines.size()) - g_scroll;
     int first = std::max(0, last - rows);

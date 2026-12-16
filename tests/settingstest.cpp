@@ -1,8 +1,10 @@
 // ViceMenu's ini, key names and spawn search (menu/settings.h), without the game: build/Release/settingstest.exe
 #include <cstdio>
+#include <cstring>
 
 #include "../menu/settings.h"
 #include "../menu/places.h"
+#include "../menu/weaponlist.h"
 
 static int g_fail;
 static void check(bool ok, const char* what) {
@@ -134,6 +136,23 @@ int main() {
         bad = 0;
         d.read(h, &bad);
         check(bad == 4 && d.hot.size() == 2 && d.hotkey(VK_F5)->id == "God mode" && d.hotkey(VK_F8), "bad hotkey lines skipped");
+
+        // ViceHook's console and reload keys, as ViceMenu reads them (getHookKey): ` and Insert unless moved.
+        check(bindable(VK_INSERT, VK_OEM_3, VK_F7) && !bindable(VK_F7, VK_OEM_3, VK_F7) && !bindable(VK_OEM_3, VK_OEM_3, 0) &&
+                  bindable(VK_OEM_3, 0, 0),
+              "bindable: ViceHook's keys refused wherever they are; a key they left is free; 0 is no key");
+        Bindings m;
+        m.hookKey[1] = VK_F7;  // a plugin moved ViceHook's reload from Insert to F7
+        check(!m.setHotkey("Heal", VK_F7, &why) && m.setHotkey("Heal", VK_INSERT, &why) && !m.setHotkey("Heal", VK_OEM_3, &why) &&
+                  m.hotkey(VK_INSERT),
+              "reload moved to F7: F7 refused, Insert free, ` still the console's");
+        Bindings mr;
+        mr.hookKey[1] = VK_F7;
+        bad = 0;
+        mr.read(Ini::parse("[hotkeys]\nINSERT=Heal\nF7=God mode\n"), &bad);
+        check(bad == 0 && mr.hotkey(VK_INSERT) && mr.hotkey(VK_F7) && mr.hookKey[1] == VK_F7 &&
+                  !mr.setHotkey("Repair and clean", VK_F7, &why) && why == "that key can't be bound",
+              "reload moved to F7: the ini's F7 hotkey is kept (it waits for F7 to be free); the Keys page still refuses F7");
 
         // NumLock hint: only when NumLock is off and a numpad key is a menu key.
         Bindings noNum;
@@ -277,6 +296,20 @@ int main() {
         check(FileWatch::changed("[menu]\ngod=1\n", "[menu]\ngod=0\n"), "watch: other text is read again");
         check(!FileWatch::changed("[menu]\ngod=0\n", "[menu]\ngod=0\n"), "watch: ViceMenu's own write is skipped");
         check(!FileWatch::changed("", "[menu]\ngod=0\n"), "watch: an empty read (mid-write) is skipped");
+    }
+
+    // #18: "Give every weapon" gives the wheel's weapons only; tools, sports items and Other are left to their groups.
+    {
+        int every = 0, all = 0, melee = 0;
+        bool leftOut = true;
+        for (auto& g : kWeapons) {
+            all += g.count;
+            if (g.every) every += g.count;
+            if (!strcmp(g.title, "Melee")) melee = g.every;
+            if (!strcmp(g.title, "Tools") || !strcmp(g.title, "Sports") || !strcmp(g.title, "Other")) leftOut &= !g.every;
+        }
+        check(all == 117 && every == 96, "weapons: every weapon is 96 of the 117");
+        check(leftOut && melee, "weapons: tools, sports and other are left out of every weapon, melee is not");
     }
 
     // Static previews are optional. A failed lookup and a successful registration are both cached.

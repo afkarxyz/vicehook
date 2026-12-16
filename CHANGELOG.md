@@ -1,5 +1,255 @@
 # Changelog
 
+## 0.10.1 (2026-12-15)
+
+- **Fix: under Wine's X11 driver the menu was hidden behind a borderless-fullscreen game.** There the overlay window
+  has the game's window as its owner, so the window manager keeps it above the game (native X11, XWayland,
+  Gamescope); on Windows, and under Proton's Wayland driver, it still has none (see 0.10.0). By XandarNull (#60).
+- Docs: a shorter README, with the manual moved to docs/ (INSTALL, VICEMENU, CONSOLE, PLUGINS, SHIPPING, BUILDING,
+  TEST-LOG); the release zip carries docs/.
+
+## 0.10.0 (2026-12-15)
+
+- **For plugins: map markers.** `mapMarkerAdd(pos, style)` puts a marker of the plugin's own on the map and the
+  minimap, `mapMarkerAddForEntity(entity, style)` one that follows an entity (ViceHook moves it every frame),
+  `mapMarkerMove(id, pos)` moves one and `mapMarkerRemove(id)` takes it off; a plugin reload removes them all.
+  `style` picks the look: `VH_MARKER_WAYPOINT` (a pin), `VH_MARKER_FRIENDLY` (a blue dot), `VH_MARKER_OBJECTIVE` (a
+  pink dot) and `VH_MARKER_SAFEHOUSE` were seen drawn in game under VODKA (larp) on 2026-12-15. They use
+  `BLIP_ADD_FOR_COORDS`, `SET_BLIP_COORDS` and `REMOVE_BLIP` (which takes a pointer to the id), as
+  [VISE](https://github.com/letilav0/VISE) 0.6.0 does; what was tried is in
+  [docs/research/peds-blips-mission-flag.md](docs/research/peds-blips-mission-flag.md). ViceMenu's self-test has a
+  `marker` part for them. `mapMarkerName(id, label)` names one on the map with the text of one of the game's text
+  labels. No colour of the plugin's own: the native for it changed nothing.
+- Docs: [docs/research/peds-blips-mission-flag.md](docs/research/peds-blips-mission-flag.md), what
+  `TASK_GO_TO_COORD_ANY_MEANS`, `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS`, `SET_ENTITY_COORDS` on a ped,
+  `_BLIP_ADD_FOR_STYLE` and `SET_MISSION_FLAG` did in game under VODKA (larp) on 2026-12-13, from a plugin; the README
+  notes `flow stop` / `flow start` tried the same day.
+- **Console: `flow jump` warns** in its help and output that it triggers real autosaves of the jumped chapter state
+  and that a jump from inside a mission does not end the mission's script cleanly: back up the saves and jump from
+  free roam (seen under VODKA, issue #20).
+- **For plugins: `getTextWidth(text, size)`**, how wide `drawText` draws a text, in the same 0..1 window units, measured
+  with the text path in use (DirectWrite, or GDI where the overlay draws in software), to lay out text beside text.
+- **Fix: a ped from `spawnPed` was hidden.** The game creates it with `IS_ENTITY_VISIBLE` false (seen under larp on
+  2026-12-13: the console's `spawn ped`, a plugin's `spawnPed`), so `spawnPed` now calls `SET_ENTITY_VISIBLE` on it;
+  that covers the console, ViceMenu's Peds and Change model, and Lua's `vh.spawn_ped`. The self-test's ped and prop
+  checks only looked at whether the entity exists: they now ask `IS_ENTITY_VISIBLE` too (a vehicle reads not visible
+  for its first seconds, so its check still asks only that it exists).
+- **Tracer: what a pointer argument points to.** A `trace` line now ends with the 4 cells behind each `Any` argument
+  after the call (`*arg1 = ...`), so a buffer a native fills (a message, a vector) shows in `ViceTrace.log`; a call
+  is distinct by those cells rather than by the buffer's address.
+- **For plugins: `keyToText(vk, buf, n)`**, the text a key press types with the modifiers held now, as the console
+  works it out (the console now calls it), for a plugin's own text input.
+- **For plugins: `unloadHandlerRegister(module, handler)`**: the handler runs on the script thread, where natives
+  work, just before a reload (Insert, `reload`, `pluginsReload()`) unloads the plugin, so it can put the game back as
+  it found it. It can't wait, and it is not run when the game exits.
+- **For plugins: `getFlowState(&flow)`, `setFlowRunning(run)` and `getFlowActiveNodes(out, cap)`**: the story flow's
+  state as values (IsRunning, whether the runner ticks, the controller's busy byte, the active nodes), and StopFlow /
+  StartFlow with a start refused while a mission holds the runner (unless `setFlowRunning` itself stopped a flow
+  that was ticking), so a plugin no longer searches `flowRun`'s English lines. ViceMenu's "Missions on offer" page reads the active nodes with it: it looked for `0x` before each id in
+  `flow active`'s lines, which print ids without it.
+- **For plugins: `nativeWatch(id, watcher)`**: the plugin's `watcher` is called after each call a game script makes to
+  that native, with the arguments as passed and the result, through the tracer's hook (calls by ViceHook and plugins
+  are not shown). Until now a plugin could only read that from `ViceTrace.log`. A reload forgets every watcher.
+- **#18, still open after 0.9.0 and 0.9.1: "Give every weapon" gives the weapon wheel's 96 weapons**, no longer the tools
+  (binoculars, camera, gas can...), sports items (balls, golf clubs, fishing rod...) and the uncategorised Other
+  items. afkarxyz's 0.9.0 log shows the 117 gives ran once, so repeated presses weren't the cause; with those items
+  given too, picking unarmed kept switching weapons. Each is still given alone or with "Give all of these". Run in
+  game on 1.0.2.1 under VODKA: "Gave 96 of 96 weapons", and the player stayed unarmed.
+- **ViceMenu: Walk on water** (Player page, on foot): nine invisible blocks follow you at the calm water level, so
+  you walk on the surface; switched off, they are deleted. By M-Rocchinotti.
+- **Example Lua mod: [examples/position-recorder/](examples/position-recorder/)** records your position on foot to a
+  tab-separated file, with its own offline test (run in CI). By Kabosune.
+- **ViceMenu: optional pictures** beside the highlighted vehicle, prop or weapon (spawn lists, Search, Favourites,
+  Garage, Give weapons), from a `VicePreviews` folder beside `ViceMenu.asi`; none ship with ViceHook (the README links
+  afkarxyz's pack). By afkarxyz.
+- **Overlay: images** keep their id when a plugin registers the same file again (a reload), and at most 64 stay
+  decoded: the one drawn longest ago is let go and decoded again when next drawn, so a menu that shows thousands no
+  longer holds them all in memory.
+- **For plugins: `phoneAppAdd(id, icon)` and `phoneAppRemove(id)`**: a tile of the plugin's own on the in-game phone's
+  home screen, after the game's, each time the phone opens. The game gives it focus and reports its id in
+  `ITEM_FOCUSED` like any other tile; it shows no name for it and opens nothing when it is selected, so the plugin (or
+  a UI mod) reacts to the events itself. `icon` is the name64 of a tiled texture's name. Up to six; a reload removes
+  them. Nothing is added when the game's app list is not as ViceHook expects (ViceHook.log says so once), or when a
+  garbage collection ran while the tile was made; `phoneAppShown(id)` says how many times the tile was put there.
+  The name and the screen behind a tile come from a UI mod. ViceMenu's self-test has a `phone` part for it, which opens the phone, moves to the tile and selects it by itself.
+  With `perf_log` the cost of the tile code goes to `ViceHook.log` every 10 s.
+- **Example: [examples/phone-app/](examples/phone-app/)**, an app of a plugin's own on the phone, end to end: the
+  plugin adds the tile and tells the UI when it has focus, and `tools/make_mod.py` makes the UI mod (the tile's name,
+  select opens a screen, Back returns to the home screen) from stock layout files converted with vicerpf.
+- **Pads: no 4 ms hitch every 2 s without an Xbox pad.** Empty XInput slots are asked again half a second apart
+  instead of all in one frame (Kerosene issue #119). By ACDevkit.
+- **Version info on ViceHook.dll and ViceMenu.asi** (Properties > Details: product, version, publisher, licence,
+  source), read from `kHookVersion` in `src/core.cpp` when CMake configures (CMake reconfigures when it changes). By ACDevkit.
+- **Fix: the game greyed out as "not responding" while a menu was open.** The overlay window had the game's window
+  as its owner, which tied the overlay thread's input to the game's; it now has none (found by DeVerino-DVR,
+  [Kerosene issue #47](https://github.com/ACDevkit/Kerosene/issues/47)). By ACDevkit.
+- **Overlay: on the game in front, or in plain view.** Which window it covers is decided on every pass; with another
+  program in front (Discord on a second monitor) and nothing of it over the game, the overlay stays, toasts count as
+  seen and pad buttons reach plugins (keyboard keys only with the game in front); `gameInView()` says so. Physical
+  pixels (per-monitor DPI) on any monitor (an `overlay-legacy-dpi.txt` file beside `ViceHook.dll` turns that off);
+  `ViceHook.log` says where it went and why a drawn menu isn't shown. By ACDevkit.
+- **Overlay: not shown twice under Lossless Scaling or Magpie.** Kept out of their capture (Windows 10 2004 and
+  later) and drawn over their scaled picture (Kerosene issue #61); raised to the top only when another window covers
+  it. By ACDevkit.
+- **Overlay: repainted only where it changed** (`src/overlay_dirty.h`, `dirtytest`), into a software Direct2D target;
+  `perf_log` times the repaints. By ACDevkit.
+
+## 0.9.1 (2026-12-13)
+
+- **Every Xbox compatibility layer.** [docs/COMPAT.md](docs/COMPAT.md) says which layers ViceHook works with and lists
+  the runs, with evidence; a **Compatibility report** issue form adds one. The new rule for a PC build (below) skips a
+  layer's own exe of 64 MB or more (VODKA's is): ViceHook waits for the layer to map the title. The README's
+  layer table names GIMZZY's larp and Nerr and links larp's own home; the VIctory-NVIDIA link is gone (taken down
+  2026-12-01).
+- **Ready for a PC build** ([docs/NEW-BUILD.md](docs/NEW-BUILD.md), the steps for any new build). The game is found by
+  a `game_<platform>_master.pdb` PDB name (any platform, not only Xbox's `game_scarlett_master.pdb`), or as the
+  process's own exe when it holds the game's native handlers, and the log says which rule matched. The builds ViceHook knows are one table
+  in src/core.cpp; About and the log name the build ("Xbox Series 1.0.2.1"), and SDK `getGameBuildName` and
+  `gameStoryKnown` give it to plugins. Loaded by an ASI loader, ViceHook does not load an `.asi` the loader already
+  loaded. With BattlEye or EasyAntiCheat in the process ViceHook stays off (or stands down if one loads
+  later): it is for offline story mode only. None of this has met a PC build yet.
+- **Self-test: a last line to quote.** `selftest: done: N PASS, M FAIL; ViceHook x.y.z release|dev <commit>; game
+  build ...; layer ...`, for docs/COMPAT.md and the new compatibility report form (GitHub issues).
+- **Story: 38 more missions named** (220 of 266). Their titles come from the game's offer definitions, where the
+  save editor now reads them. `menu/storylist.h` now lists all 266 missions, with each one's story `order`; a
+  mission without a known title has an empty title, and ViceMenu's Story pages leave those out.
+- **Lua: `vh.change_model(key)` and `vh.back_to_own()`**, ViceMenu's Change model for Lua mods (a ped model key from
+  `vh.find_model`; on foot only; false when it can't, and ViceMenu says why). `fake-game.lua` has them too, so a
+  mod's offline tests can use them: the stand-in player becomes a new ped and `fake.own` keeps their own.
+- Self-test: the saved-position check allows 1.5 m (a car just spawned is still settling; it was 1.1 m off once).
+- **Change model, tried further in game (2026-12-12, VIctory):** a mission that starts while changed runs normally and
+  its lead switch takes the player out of the model. A save made as a model (the game autosaves in free roam) loaded as
+  the other lead: Lucia instead of Jason. The page now says so in a second line, and Back to my own character, or a new
+  change, deletes the model's ped when the game has switched the player away from it.
+- **Save guard: the game's saves wait while you are a model.** A save made as a model can load as the other lead, so
+  while you are one, ViceMenu holds the game's free-roam autosave and its `_QUEUE_SAVEGAME_OPERATION` saves (ops 0 and
+  1). When one waits, ViceMenu takes you back to your own character ("The game is saving: you are your own character
+  again") and the save goes through. Tried in game on 2026-12-13 under VIctory, on a copy of the "What's in the Bag?"
+  autosave (Lucia): the autosave came 50 s after the change, waited, and was written once Lucia was back, with her as
+  the lead. A first build that held only `_QUEUE_SAVEGAME_OPERATION` let it through, and that save had no lead.
+  Change model says "The game is saving: try again in a moment" while the game is saving. Not held: a save from the
+  pause menu (go back before you save there). In a vehicle, the save waits until you get out. A held save the game
+  still refuses after 10 s is dropped, and the game asks again later; so is an autosave held when the game itself
+  switches the player (a mission start, a load). `CHANGE_PLAYER_PED` called by a Lua mod or plugin itself is not
+  guarded; `vh.change_model` is.
+- **SDK: `holdGameSaves(ms)`, `dropHeldSaves(bits)` and `autosaveRunning()`**, the save guard's parts, for a plugin that
+  changes the player itself (ViceMenu holds only while its Change model is in use). A new engine pattern,
+  `autosave_job`, finds the autosave (7 patterns now).
+- Self-test: `guard` in `ViceMenu.selftest` changes to a model, waits for the game's own autosave, and checks that it
+  waited for Back to my own character and then went through.
+- Self-test: `edge` in `ViceMenu.selftest` runs Change model, a story autosave while changed, then 20 minutes of
+  logging while the story is driven from the console (a `ViceMenu.back` file asks for Back). The Change model checks
+  take a seated player out of the vehicle first (moving the ped when getting out doesn't work).
+- Retest: Copy for bug report passes with the screen unlocked (it failed only with the session locked).
+- **ViceMenu says when its ViceHook.dll can't run it.** Under an older `ViceHook.dll`, or another project's build
+  (several mods ship one, and a mod's installer may put it over ViceHook's), Windows refused ViceMenu with error 127
+  and nothing showed in game. ViceMenu now loads anyway (it delay-loads `ViceHook.dll`), logs which `ViceHook.dll` it
+  got and what that one lacks, and shows "ViceHook x.y.z can't run this ViceMenu: see ViceHook.log" and where to get
+  ViceHook, at start and on each press of its open key (under 0.1.0, which has no toasts, it only logs). The menu stays
+  off and `ViceMenu.ini` is left alone.
+- **Installer: it checks the `ViceHook.dll` it replaces.** `install.bat` reads the one already in each mods folder,
+  never loading it, and knows every official build by its SHA-256. An older official ViceHook is replaced as before; a
+  newer one is kept, with its ViceMenu. A `ViceHook.dll` another mod put there (a build of ACDevkit's fork, as
+  Kerosene, Riptide, SunBurn and others ship; VISE's shim; a rebuild) is replaced, and the installer names the mod that
+  probably put it there: that mod's installer or updater may put its copy back, and ViceMenu then says so in game. A
+  folder is left as it is when its `ViceHook.dll` isn't ViceHook at all (mimilopa's VIceHook has the same file name),
+  or when Leonida Undead's `ZombieMode.asi` needs the build beside it. `install.bat -Replace` installs there anyway,
+  and over a newer ViceHook.
+- **Installer: backups.** Every replaced file that isn't an official build, `ViceMenu.asi` included, is first copied
+  to `ViceHook-backup` beside the mods folder, never over an earlier backup (a name already taken gets the time, then
+  -2, -3). A file that can't be backed up is not replaced. When `ViceHook.dll` can't be replaced (the game is running
+  it, it can't be backed up, or it is turned off in VODKA's launcher), the new `ViceMenu.asi` isn't copied there
+  either: it can't run on the old one.
+- **Installer: a dry run gives the same answer.** A file the game holds is found before anything is copied, in
+  `-DryRun` too, so a dry run prints the same lines and exit code as a real run, unless a write then fails for a
+  reason it can't see without writing (no write access, a full disk, a read-only file the game holds); the last line
+  counts the files not installed. A second ViceHook in a folder (a renamed copy) is named, and a file turned off in
+  VODKA's launcher (`.disabled`, `.off`) stays off. Started from a PowerShell 7 prompt, the installer no longer stops
+  at the first folder that already has ViceHook (`Get-FileHash` is missing there).
+- **Installer: larp's and VODKA's other mods folders.** larp and VODKA run the first `ViceHook.dll` in their mods
+  folders, so of one larp's or VODKA's folders the installer updates only those that already hold ViceHook or a
+  `ViceMenu.ini`: a new copy in a folder loaded earlier would run instead, without the settings and mods beside yours.
+  With none, a new install goes to the first folder larp loads (beside `bin` for a `larp.exe` in `bin`), or beside
+  `vodka.exe`. The installer says when the `xinput1_4.dll` loader that Kerosene and others ship sits beside `larp.exe`
+  or `vodka.exe` (it starts this ViceHook too). It warns about a `ViceHook.dll` beside `larp.exe`
+  (Riptide's layout), about a folder larp loads first that holds another one, and, when that folder is kept as it is,
+  that the `ViceMenu.asi` after it can't run on its `ViceHook.dll`. When it finds no `larp.exe`, it says where else to
+  look. VODKA: `%LOCALAPPDATA%\VODKA\mods` (where its setup installs) and the extra mods folder set in its launcher.
+- **ViceHook names its build.** SDK `getHookBuild` gives the build as text: `0.9.1 release 1a2b3c4` when
+  `tools/release.ps1` built it, `0.9.1 dev 1a2b3c4` for any other build (`-dirty` with uncommitted changes; `unknown`
+  for the commit outside ViceHook's own git checkout, such as a copy vendored into another project). `ViceHook.log`'s
+  first line reads `ViceHook 0.9.1 (release 1a2b3c4) in <folder>`, and ViceMenu's About page, Copy for bug report and
+  the self-test's last line show the build. "release" only says how a file was built: the SHA-256 on the release page
+  proves it official. The bug report form asks where `ViceHook.dll` came from.
+- **One ViceHook per process.** Plugins use the first module loaded as `ViceHook.dll`, so a renamed copy of 0.9.1 or
+  newer, or a second such `ViceHook.dll` from another folder, now stays off: it hooks nothing, loads no plugins and says
+  why in a log of its own beside it (`ViceHook.dll.log`, or `<name>.log` for a renamed copy; never `ViceHook.log`), and
+  in the running copy's log. The plugins beside a copy in another folder don't load (before 0.9.1 that copy loaded
+  them): both logs name them and the folder to move them to. An older build or another project's build still runs in
+  full. When one of those loaded first, the 0.9.1 copy is the one that stays off, and both logs say to remove or move
+  the first (and to rename the 0.9.1 copy `ViceHook.dll` if it has another name, or, with Leonida Undead's
+  `ZombieMode.asi` beside the first, that it needs that one); the plugins beside the 0.9.1 copy load once it runs. A
+  running 0.9.1 reports any other ViceHook in the process, under any name and of any build (a module exporting
+  `scriptRegister` and `getHookVersion`), once: "A second ViceHook (<path>) is loaded: remove it" in the log (about a
+  newer copy, which stays off, it says to put that one in its place), and "A second ViceHook is loaded: see
+  ViceHook.log" on screen.
+- **A plugin that needs a function this ViceHook lacks says which.** When an `.asi` fails to load with Windows error
+  127, ViceHook reads its imports (nothing in it runs) and names the ViceHook functions it needs that this build
+  doesn't have in `ViceHook.log`, and says on screen that it didn't load. Before, the log gave only the error number,
+  read after another call that could change it. `getPluginInfo` gives the same errors as before.
+- **Toasts wait until they can be seen.** A toast's few seconds now start when it can first be seen, not when it is
+  sent. Plugins load about 45 s before the game draws, so a toast from a plugin's `DllMain` at the first load, or from
+  ViceHook at that point, used to run out unseen; so did one sent while the player was in another window, where
+  ViceHook's overlay hides. Five show at a time. A toast sent while others still wait queues behind them, up to 16;
+  before, a sixth pushed out the oldest even if it had not been shown.
+- **Kerosene's five functions, under the same names.** `getHookKey`, `setHookKey`, `requestPluginReload` and
+  `setPerfLog` are ported from ACDevkit's `larp-support` branch, with ACDevkit as author. `getHookKey` and `setHookKey`
+  read and move ViceHook's own two keys, the console's `` ` `` and the plugin reload's Insert, which stay the defaults
+  (`VH_KEY_CONSOLE`, `VH_KEY_RELOAD`; 0 is no key); `requestPluginReload` is `pluginsReload` under Kerosene's name;
+  `setPerfLog` logs the game thread's timings every 10 s (keys and pads, plugins, the end of the frame). `gameInView`,
+  written here, is TRUE while the game is in front; Kerosene's build also counts the game in plain view behind another
+  program, which comes with its overlay changes, not in 0.9.1. Kerosene looks all five up by name at run time.
+- **`ViceHook.ini`** beside `ViceHook.dll` (optional): `[keys] console_key` and `reload_key` take a key name such as
+  `F12` or `Page Up`, `0x2D`, or `none` (`off` and `0` also mean no key, as in Kerosene's build), and
+  `[debug] perf_log=1` turns the timings on. It is the same file and format Kerosene's ViceHook build reads and writes,
+  so keys set there carry over, and a key a plugin moves is written into it (the 0 key as `0x30`, which both builds read
+  as that key). Pick keys you never type: neither of ViceHook's keys can be typed in the console or reaches any plugin,
+  and each press of the reload key reloads every plugin. The log's ready line and the console's help and title name the
+  keys as they are set. Windows reads a UTF-8 BOM (Windows PowerShell's `-Encoding UTF8` writes one) as part of the
+  file's first line, which hides the section there: `ViceHook.log` warns about one, and a comment line first avoids it.
+- **ViceMenu follows ViceHook's keys.** A key ViceHook no longer uses can be a menu key or a hotkey; the Keys page
+  refuses the ones it uses now, wherever they are (they never reach the menu). ViceMenu reads them every frame, because
+  a plugin can move them at any time. A `ViceMenu.ini` hotkey or menu key that one of them moves onto is kept and does
+  nothing until that key moves away, and if the open key has become one of them ViceMenu says so once (RB + d-pad
+  right still opens it).
+- **For plugins: `ViceHookOnLoad`.** A plugin that exports `void ViceHookOnLoad()` (`extern "C"`) has it called right
+  after it loads, outside the loader lock, for work `DllMain` must not do, such as starting a process. On the first
+  load it runs on ViceHook's start thread; on a reload it runs on the script thread at the end of a frame. No natives
+  in it. A fault in it is caught and logged, and the plugin stays loaded. It isn't called for an `.asi` that the layer
+  or an ASI loader loaded. Same name and timing as Leonida Undead's (Cosatal, ssyst3mfr/leonida-undead#4).
+- **`ViceHook.log`: paths in UTF-8.** A path with a character outside ASCII (a Chinese user name in `%LOCALAPPDATA%`,
+  say) cut its log line short there, the first line's folder included. Such paths are now written whole.
+- **Release pages give the files' own SHA-256.** Before the shared footer, each release page lists the SHA-256 of
+  `bin/ViceHook.dll` and `bin/ViceMenu.asi`, so a mod that ships `ViceHook.dll` can check its copy against the release,
+  not only the zip.
+- **`tools/release.ps1`** builds with `-DVICEHOOK_RELEASE=ON`, then configures `build/` again with it off, even when a
+  step fails, so a later dev build doesn't call itself a release. Before it builds, it stops if a `ViceHook-*.zip` in
+  the repository root (other than this version's) has a `bin` file whose SHA-256 isn't in `installer/install.ps1`'s
+  table, or if `template/NOTICE.md` doesn't name this release. Every run, a dry run too, prints the build's two
+  release-page hash lines; after `-Publish` it prints the two lines that add the new release to the table. It also
+  runs `oldhost.exe` and `tests/installtest.ps1`, as CI does, and its printed site steps deploy only the ViceHook
+  folder and the root pages.
+- **Licence files and a guide for mod authors.** `NOTICE.md` opens with what the binaries contain and now reproduces
+  MinHook's licence in full (MinHook and the Hacker Disassembler Engine, BSD 2-Clause), as binary releases must: ship
+  it with `LICENSE`. `LICENSE` is the plain MIT text in ViceHook and both templates, and the Lua template gets a
+  `NOTICE.md` for its NativeDB names. The README's new "Shipping ViceHook with your mod" says how a mod should ship
+  ViceHook, if at all, and its mods link points to the GitHub `vicehook` topic (gta6mods.sh is closed).
+- Tests: `oldhost.exe` runs ViceMenu against a stand-in for ViceHook 0.2.0 and a DLL that isn't ViceHook, then loads
+  the `ViceHook.dll` built with it after that stand-in;
+  `tests/installtest.ps1` runs the installer as `install.bat` does (Windows PowerShell 5.1), on made-up mods folders
+  with stand-ins for other projects' `ViceHook.dll` (`tests/fakehook.c`); `selftest.exe` loads copies of `ViceHook.dll`
+  side by side, reads a `ViceHook.ini` as Kerosene's build writes it, and walks a plugin's imports. CI runs them all.
+
 ## 0.9.0 (2026-12-12)
 
 The first release since 0.6.1: it ships 0.7.0 and 0.8.0 as well. Lua mods, Change model, template repos, a natives

@@ -10,6 +10,7 @@
 // state back. Settings, positions, keys, hotkeys, favourites and the garage are
 // kept in ViceMenu.ini beside the .asi.
 #include <windows.h>
+#include <delayimp.h>
 #include <winhttp.h>
 
 #include <algorithm>
@@ -69,6 +70,30 @@ void pickLanguage() {
 }
 
 // ---------------------------------------------------------------------------
+// ViceHook.dll is delay-loaded (CMakeLists.txt) and bound all at once in DllMain, so an export this ViceHook.dll lacks
+// (an older ViceHook, or another project's build) is noted here instead of failing ViceMenu's load. ViceMenu then
+// runs oldHostMain, which calls none of them.
+// ---------------------------------------------------------------------------
+const char* g_lacks[100];  // the names, in ViceMenu's own import table; more slots than ViceMenu has imports
+size_t g_lackCount;
+bool g_bound;  // DllMain bound ViceHook.dll's exports
+
+bool lacks(const char* name) {
+    for (size_t i = 0; i < g_lackCount; i++)
+        if (strcmp(g_lacks[i], name) == 0) return true;
+    return false;
+}
+
+// Bound in place of each export the DLL lacks. Never called: no stand-in can return every type an export does.
+void missingExport() {}
+
+FARPROC WINAPI onDelayFail(unsigned what, PDelayLoadInfo d) {
+    if (what != dliFailGetProc || !d->dlp.fImportByName) return nullptr;  // the helper then raises: see bindViceHook
+    if (g_lackCount < std::size(g_lacks)) g_lacks[g_lackCount++] = d->dlp.szProcName;
+    return reinterpret_cast<FARPROC>(missingExport);
+}
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 uint32_t joaat(const char* s) {
@@ -88,7 +113,7 @@ Vector3 vec(float x, float y, float z) { return Vector3{x, y, z, 0}; }
 
 // Shown in the menu's language, logged in English.
 void notifyText(const std::string& shown, const std::string& logged) {
-    showNotification(shown.c_str());
+    if (!lacks("showNotification")) showNotification(shown.c_str());  // ViceHook 0.1.0 has no toasts (oldHostMain)
     logLine(("ViceMenu: " + logged).c_str());
 }
 void notify(const char* en) { notifyText(tr(en), en); }
@@ -153,6 +178,7 @@ struct {
     int savedWanted = -1;
     int wanted;  // choice for "Set wanted level"
     bool superJump, explosiveAmmo, oneShot;
+    bool walkOnWater;
     int power;   // index into kPower; 0 = normal
     bool fleePeds;
     int gravity; // SET_GRAVITY_LEVEL 0..3
@@ -444,11 +470,13 @@ bool applyLook(int slot, int option) {
 }
 
 // Gives each weapon of kWeapons groups [from, to) in turn (each waits a frame or more for the game's task). The game's
-// LOADOUT_CHEAT_* sets that 0.6.0 offered are in no game file, so the sets are these groups now.
-int giveGroups(size_t from, size_t to) {
+// LOADOUT_CHEAT_* sets that 0.6.0 offered are in no game file, so the sets are these groups now. everyOnly skips the
+// groups "Give every weapon" leaves out (tools, sports items, Other: #18); they are still given alone or as a group.
+int giveGroups(size_t from, size_t to, bool everyOnly = false) {
     int gave = 0, all = 0;
     for (size_t g = from; g < to; g++)
-        for (int i = 0; i < kWeapons[g].count; i++, all++) gave += giveWeapon(me(), kWeapons[g].weapons[i].key) != FALSE;
+        if (!everyOnly || kWeapons[g].every)
+            for (int i = 0; i < kWeapons[g].count; i++, all++) gave += giveWeapon(me(), kWeapons[g].weapons[i].key) != FALSE;
     notifyf("Gave %d of %d weapons", gave, all);
     return gave;
 }
@@ -460,6 +488,7 @@ uint64_t modelKey(Entity e) { return vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull,
 // player-model.md), so the player moves into a new ped of the model, as the game's own lead switch does:
 // _0x0AB768C90340657C is CHANGE_PLAYER_PED, and the game passes (GET_PLAYER_INDEX(), ped, FALSE, TRUE, FALSE).
 void park(Ped p, bool on);
+void deletePed(Ped p);
 Ped g_ownPed;    // the player's own character, parked while they are another model; none while they are themselves
 Ped g_modelPed;  // the ped made for the model they are now: the only one Change model ever deletes
 
@@ -484,6 +513,7 @@ void recallPeds() {
 bool forgetIfReplaced() {
     if (!g_ownPed.valid() || sameEntity(me(), g_modelPed)) return false;
     if (ENTITY::DOES_ENTITY_EXIST(g_ownPed)) park(g_ownPed, false);
+    deletePed(g_modelPed);  // ours, and the player has left it
     g_ownPed = g_modelPed = Ped{};
     rememberPeds();
     return true;
@@ -513,8 +543,23 @@ void park(Ped p, bool on) {
     ENTITY::SET_ENTITY_INVINCIBLE(p, on);
 }
 
+// The game's saves read the player some frames after they are queued: one queued or running now would take the model.
+bool gameSaving() {
+    return autosaveRunning() == 1 || MISC::_GET_STATUS_OF_SAVEGAME_OPERATION(0) == 1 ||
+           MISC::_GET_STATUS_OF_SAVEGAME_OPERATION(1) == 1;
+}
+
+// Long: the hold must outlast the pause menu, where scripts may not run. guardSaves ends it as soon as it can.
+constexpr DWORD kSaveHoldMs = 600000;
+// ViceMenu holds the game's saves: from changeModel until guardSaves lets them go. Idle, it leaves the hold alone, so a
+// plugin can hold saves itself (holdGameSaves has one holder).
+bool g_holdingSaves;
+
 bool changeModel(const SpawnModel& m) {
     if (myVehicle().valid()) return notify("Get out of the vehicle first"), false;
+    holdGameSaves(kSaveHoldMs);  // from now on the game's saves wait (guardSaves)
+    g_holdingSaves = true;
+    if (gameSaving()) return notify("The game is saving: try again in a moment"), false;
     forgetIfReplaced();
     Ped cur = me();
     Vector3 at = ENTITY::GET_ENTITY_COORDS(cur, FALSE);
@@ -524,6 +569,12 @@ bool changeModel(const SpawnModel& m) {
     if (!spawnPed(m.key, at, h, &e)) {
         park(cur, false);
         return notifyf("The game refused %s (ViceHook.log says why)", m.name), false;
+    }
+    // again: a save a game script queued on another thread as the hold went on has shown by now (spawnPed waits frames)
+    if (gameSaving()) {
+        deletePed(e);
+        park(cur, false);
+        return notify("The game is saving: try again in a moment"), false;
     }
     if (!switchTo(e)) {
         deletePed(e);
@@ -560,6 +611,30 @@ bool backToOwn() {
     rememberPeds();
     notify("You are your own character again");
     return true;
+}
+
+// A save made as a model loads as another lead (docs/research/player-model.md), so the game's own saves wait while
+// the player is changed: back to the own character first; the save goes the frame after (ViceHook queues it then).
+// shortcut: in a vehicle Back refuses, so the save waits until the player gets out; Back in a seat would end that.
+// Returns the saves waiting (holdGameSaves).
+uint32_t guardSaves() {
+    Ped p = me();
+    bool changed = g_ownPed.valid() && sameEntity(p, g_modelPed);
+    // The game switched the player itself (a mission start, a load): an autosave held meanwhile is dropped, not made
+    // then (the game holds its autosaves in missions; free roam asks again within 5 minutes). Ops 0 and 1 still go.
+    // Only once the game has given the player another ped: on a frame with none (a load screen) the hold goes on.
+    if (g_ownPed.valid() && !changed && p.valid()) {
+        dropHeldSaves(4);
+        forgetIfReplaced();
+    }
+    if (!g_ownPed.valid() && !g_holdingSaves) return 0;
+    g_holdingSaves = g_ownPed.valid();
+    uint32_t waiting = holdGameSaves(g_holdingSaves ? kSaveHoldMs : 0);
+    if (!changed || !waiting || waiting == 0xFFFFFFFFu || myVehicle().valid()) return waiting;
+    if (gameSaving()) return waiting;  // not while a save is being written, as the game's own lead switch checks
+    logLine("ViceMenu: the game asked to save while the player is another model: back to the own character first");
+    if (backToOwn()) notify("The game is saving: you are your own character again");
+    return waiting;
 }
 
 void saveVehicle() {
@@ -655,6 +730,137 @@ void tickAimedShots(Ped p) {
     if (S.explosiveAmmo) FIRE::ADD_EXPLOSION(ENTITY::GET_ENTITY_COORDS(target, FALSE), 2, 1.0f, TRUE, FALSE, 0.5f);
 }
 
+// Walk on water: nine invisible 5 x 5 m level-design blocks (prop_am_code_block_5x5) lie in a 3 x 3 grid around the
+// player at the calm water level. Only blocks the player is not on are moved: moving the one underfoot made the game
+// take it for ground moving at ~90 m/s and threw the player forward (tested 2026-12-12, VODKA).
+namespace water {
+const uint64_t kBlock = 0x14FA14D4021F0FF4ull;
+const float kCell = 4.5f;           // a bit under 5 m, so neighbouring blocks overlap
+const float kPedAboveFeet = 1.0f;   // a ped's position is about 1 m above its feet
+const float kParkedBelow = 50.f;    // where the blocks wait while the player is not on water
+struct Block { Entity e; int cx = 0, cy = 0; bool placed = false; };
+Block g_blocks[9];
+float g_top = 0.5f;                 // a block's top above its origin: GET_MODEL_DIMENSIONS reads 0, so it is
+bool g_topMeasured;                 // measured once while standing still on one (0.48-0.56 seen)
+float g_level;                      // the calm water level the grid lies at
+bool g_on;
+ULONGLONG g_retryAt;
+
+// The water height without waves; the native writes a float through its pointer (checked live 2026-12-12).
+bool calmWater(Vector3 at, float* h) {
+    uint64_t buf[2] = {};
+    BOOL found = WATER::GET_WATER_HEIGHT_NO_WAVES(at, reinterpret_cast<Any>(buf));
+    *h = *reinterpret_cast<float*>(buf);
+    return found != FALSE;
+}
+int cellOf(float c) { return static_cast<int>(std::floor(c / kCell + 0.5f)); }
+bool exists(const Block& b) { return b.e.valid() && ENTITY::DOES_ENTITY_EXIST(b.e); }
+void moveTo(Block& b, float x, float y, float z) { ENTITY::SET_ENTITY_COORDS_NO_OFFSET(b.e, vec(x, y, z), FALSE, FALSE, FALSE, 0.f); }
+void putInCell(Block& b, int cx, int cy) {
+    b.cx = cx, b.cy = cy, b.placed = true;
+    moveTo(b, cx * kCell, cy * kCell, g_level - g_top);
+}
+
+// One missing block per frame (each spawn is a game task); after a refusal, again in 30 s.
+void spawnMissing(Vector3 at) {
+    for (Block& b : g_blocks) {
+        if (exists(b)) continue;
+        if (GetTickCount64() < g_retryAt) return;
+        b = Block{};
+        if (!spawnObject(kBlock, vec(at.x, at.y, at.z - kParkedBelow), &b.e)) {
+            logLine("walk on water: the game refused a block; trying again in 30 s");
+            b = Block{};
+            g_retryAt = GetTickCount64() + 30000;
+            return;
+        }
+        ENTITY::FREEZE_ENTITY_POSITION(b.e, TRUE);
+        ENTITY::SET_ENTITY_VISIBLE(b.e, FALSE);
+        return;
+    }
+}
+
+// Fills each empty cell around the player with a block from out of range (never the one underfoot).
+void coverAround(int px, int py) {
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++) {
+            int cx = px + dx, cy = py + dy;
+            bool covered = false;
+            for (Block& b : g_blocks) covered |= b.placed && b.cx == cx && b.cy == cy;
+            if (covered) continue;
+            for (Block& b : g_blocks)
+                if (exists(b) && !(b.placed && std::abs(b.cx - px) <= 1 && std::abs(b.cy - py) <= 1)) {
+                    putInCell(b, cx, cy);
+                    break;
+                }
+        }
+}
+
+void placeAgain() {
+    for (Block& b : g_blocks)
+        if (b.placed && exists(b)) putInCell(b, b.cx, b.cy);
+}
+
+void park(Vector3 at) {
+    for (Block& b : g_blocks)
+        if (exists(b)) { b.placed = false; moveTo(b, at.x, at.y, at.z - kParkedBelow); }
+}
+
+// Switched off: the blocks are deleted (parked, they would stay in the world for the session).
+void removeAll() {
+    for (Block& b : g_blocks) {
+        if (exists(b)) ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&b.e));  // one cell: a pointer to the entity
+        b = Block{};
+    }
+}
+
+// The block's real top, from the feet the first time the player stands still on one: measured mid-step or
+// mid-jump it read 0.12 to 1.56 m.
+void measureTop(Ped p, Vector3 at) {
+    if (g_topMeasured || PED::IS_PED_SWIMMING(p) || PED::IS_PED_FALLING(p) || PED::IS_PED_JUMPING(p) ||
+        ENTITY::IS_ENTITY_IN_WATER(p) || ENTITY::GET_ENTITY_SPEED(p) > 0.5f)
+        return;
+    bool onBlock = false;
+    for (Block& b : g_blocks) onBlock |= b.placed && exists(b) && ENTITY::IS_ENTITY_TOUCHING_ENTITY(p, b.e);
+    float top = at.z - kPedAboveFeet - (g_level - g_top);
+    if (!onBlock || top < 0.2f || top > 1.0f) return;
+    g_top = top;
+    g_topMeasured = true;
+    placeAgain();
+}
+
+// Back onto the surface after going through it. Standing on the blocks already reads 0.3 m under the water, so only
+// feet 0.8 m under count (0.3 lifted the player every frame).
+void liftOut(Ped p, Vector3 at) {
+    bool sunk = ENTITY::IS_ENTITY_IN_WATER(p) && at.z - kPedAboveFeet < g_level - 0.8f;
+    if (PED::IS_PED_SWIMMING(p) || sunk)
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, vec(at.x, at.y, g_level + kPedAboveFeet + 0.05f), FALSE, FALSE, FALSE, 0.f);
+}
+
+// Every frame; with on false it deletes the blocks.
+void tick(Ped p, bool on) {
+    if (!on) {
+        removeAll();
+        g_on = false;
+        return;
+    }
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(p, FALSE);
+    float h = 0.f;
+    bool over = on && !PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) && calmWater(at, &h) &&
+                at.z > h - 2.f && at.z < h + 3.f;  // from 2 m under the surface to 3 m over it (room for jumps)
+    if (!over) {
+        if (g_on) park(at);  // out of the way of boats and swimmers
+        g_on = false;
+        return;
+    }
+    if (!g_on || std::fabs(h - g_level) > 0.5f) { g_level = h; placeAgain(); }
+    g_on = true;
+    spawnMissing(at);
+    coverAround(cellOf(at.x), cellOf(at.y));
+    measureTop(p, at);
+    liftOut(p, at);
+}
+}  // namespace water
+
 void tickHeld() {
     Ped p = me();
     if (!p.valid()) return;
@@ -678,6 +884,7 @@ void tickHeld() {
     }
     if (S.fleePeds) PLAYER::SET_ALL_RANDOM_PEDS_FLEE_THIS_FRAME(p);
     if (S.superJump) tickSuperJump(p);
+    water::tick(p, S.walkOnWater);
     if (S.explosiveAmmo || S.oneShot) tickAimedShots(p);
     if (S.power) {
         Vehicle v = myVehicle();
@@ -754,6 +961,12 @@ struct MenuGame : lh::Game {
         *name = m->name, *kind = kindOf(k);
         return true;
     }
+    bool changeModel(uint64_t key) override {
+        int k = -1;
+        const SpawnModel* m = findByKey(key, &k);
+        return m && k == SPAWN_PED && ::changeModel(*m);
+    }
+    bool backToOwn() override { return ::backToOwn(); }
     bool findModel(const std::string& name, uint64_t* key, lh::ModelKind* kind) override {
         bool found = false;
         forEachModel([&](const SpawnModel& m, int k) {
@@ -933,6 +1146,7 @@ int shelfPage(const SpawnShelf& s, int kind) {
 int modelPage() {
     Page shelf{tr("Change model"), {
         info("Save first: missions expect your own character"),
+        info("A save made as a model may load another lead"),
         action("Back to my own character", [] { backToOwn(); }),
     }};
     for (int g = 0; g < kPeds.count; g++) {
@@ -1197,7 +1411,6 @@ void buildGarage() {
         for (auto& it : pg->items) it.id.clear();  // built again as the garage changes: no hotkeys here
 }
 
-constexpr uint32_t kStoryBuild = 1794606036;  // the build the flow commands know (1.0.2.1)
 
 std::string flowText(const char* line, bool* ok = nullptr) {
     static char out[65536];
@@ -1231,7 +1444,7 @@ void buildStory() {
     Page& a = g_pages[ARM_P];
     a.title = tr("Arm a mission that starts by itself");
     a.items.clear();
-    if (getGameVersion() != kStoryBuild) {
+    if (!gameStoryKnown()) {
         p.items.push_back(info("The story tools know game build 1.0.2.1 only"));
         a.items.push_back(info("The story tools know game build 1.0.2.1 only"));
         return;
@@ -1244,23 +1457,22 @@ void buildStory() {
     p.items.push_back(info("Save first: a pass can't be undone"));
     p.items.push_back(info("Pass only missions on offer, never one in progress"));
     for (const StoryMission& m : kStory)
-        if (m.selfStart)
+        if (m.selfStart && *m.title)
             a.items.push_back(named(action(trf("Chapter %d: %s", m.chapter, m.title), [&m] { flowNode("arm", m.node, 2); }),
                                     en("Chapter %d: %s", m.chapter, m.title)));
 }
 
-// Missions whose node is active now, from `flow active`, to pass with `flow pass` (an idle offer only).
+// Missions whose node is active now, to pass with `flow pass` (an idle offer only).
 void buildOffers() {
     Page& p = g_pages[OFFER_P];
     p.title = tr("Missions on offer");
     p.items.clear();
-    bool ok = false;
-    std::string out = flowText("active 5000", &ok);
-    std::set<uint32_t> active;
-    for (size_t at = out.find("0x"); at != std::string::npos; at = out.find("0x", at + 2))
-        active.insert(static_cast<uint32_t>(strtoul(out.substr(at + 2, 8).c_str(), nullptr, 16)));
+    static uint32_t ids[5000];
+    int n = getFlowActiveNodes(ids, static_cast<int>(std::size(ids)));
+    bool ok = n >= 0;
+    std::set<uint32_t> active(ids, ids + std::clamp(n, 0, static_cast<int>(std::size(ids))));
     for (const StoryMission& m : kStory)
-        if (active.count(m.node))
+        if (*m.title && active.count(m.node))
             p.items.push_back(action(trf("Pass: %s (chapter %d)", m.title, m.chapter), [&m] {
                 flowNode("pass", m.node, 3);
                 g_offersDirty = true;
@@ -1278,6 +1490,22 @@ Capture g_capture;
 
 std::string keyName(int vk) { return vk ? vkLabel(vk) : tr("none"); }
 std::string keyLabel(Key k) { return vkLabel(g_bind.key[k][0]); }
+
+// ViceHook's console and reload keys never reach the menu, and a plugin can move them at any time (Kerosene's Hotkeys
+// page does), so they are read again every frame: no binding takes one, and an open key that became one is said once.
+int g_openTaken;  // the open key ViceHook has, as last said; 0 for none
+void readHookKeys() {
+    g_bind.hookKey[0] = getHookKey(VH_KEY_CONSOLE);
+    g_bind.hookKey[1] = getHookKey(VH_KEY_RELOAD);
+    int taken = 0;
+    for (int vk : g_bind.key[K_OPEN])
+        if (vk && (vk == g_bind.hookKey[0] || vk == g_bind.hookKey[1])) taken = vk;
+    if (taken && taken != g_openTaken) {  // two short toasts: a toast's box is 0.30 of the window wide
+        notifyf("%s is ViceHook's key now: RB + d-pad right opens ViceMenu", vkLabel(taken).c_str());
+        notify("Pick another key for Open / close on the Keys page");
+    }
+    g_openTaken = taken;
+}
 
 // A menu key's keys for the screen: "Num 5, Enter".
 std::string keysText(Key k) {
@@ -1347,16 +1575,23 @@ void buildHotkeys() {
     for (auto& it : p.items) it.id.clear();
 }
 
+// ViceHook's build, "0.9.1 release 1a2b3c4": About, Copy for bug report and the self-test's last line.
+std::string hookBuild() {
+    char b[128] = "";
+    getHookBuild(b, sizeof(b));
+    return b;
+}
+
 // For the About page and a bug report: English, so a report reads the same whatever the menu's language.
 std::vector<std::string> aboutLines() {
-    uint32_t v = getHookVersion(), game = getGameVersion();
-    char layer[512] = "", log[1024] = "", pats[256] = "";
+    uint32_t game = getGameVersion();
+    char layer[512] = "", log[1024] = "", pats[256] = "", build[128] = "";
     getLayerName(layer, sizeof(layer));
+    getGameBuildName(build, sizeof(build));
     getLogPath(log, sizeof(log));
     getPatterns(pats, sizeof(pats));
-    return {en("ViceHook %d.%d.%d", v >> 16, (v >> 8) & 0xFF, v & 0xFF),
-            en("Game build: %u%s", game,
-               game == kStoryBuild ? " (Xbox Series 1.0.2.1)" : game ? " (a build ViceHook does not know)" : " (no game found)"),
+    return {"ViceHook " + hookBuild(),
+            en("Game build: %u (%s)", game, build[0] ? build : game ? "a build ViceHook does not know" : "no game found"),
             std::string("Layer: ") + layer, en("Natives bound: %d", getNativeCount()), std::string("Patterns: ") + pats,
             std::string("Log: ") + log};
 }
@@ -1372,6 +1607,7 @@ void buildAbout() {
             i.label = row;
             p.items.push_back(i);
         }
+    p.items.push_back(info("Like ViceMenu? Star ViceHook on GitHub"));  // not in aboutLines: not in bug reports
     p.items.push_back(action("Copy for bug report", [] {
         std::string text;
         for (auto& l : aboutLines()) text += l + "\r\n";
@@ -1640,6 +1876,7 @@ void build() {
         choice("Run speed", &S.runRate, floats(kRates, "x%.2f")),
         toggle("Freeze in place", &S.freeze, [](bool on) { if (!on) ENTITY::FREEZE_ENTITY_POSITION(me(), FALSE); }),
         toggle("Super jump", &S.superJump),
+        toggle("Walk on water (on foot)", &S.walkOnWater),
         action("Launch up", [] { launch(me(), 0.f, 25.f); }),
         action("Bring the other character here", [] { bringOtherCharacter(); }),
         link("Change model", g_modelShelf = modelPage()),
@@ -1655,7 +1892,7 @@ void build() {
         toggle("Explosive bullets (aimed target)", &S.explosiveAmmo),
         toggle("One-shot kills (aimed target)", &S.oneShot),
         toggle("Infinite ammo (no reload)", &S.infAmmo, [](bool on) { if (!on) WEAPON::SET_PED_INFINITE_AMMO_CLIP(me(), FALSE); }),
-        action("Give every weapon", [] { giveGroups(0, std::size(kWeapons)); }),
+        action("Give every weapon", [] { giveGroups(0, std::size(kWeapons), true); }),
     }};
     {
         Page give{tr("Give weapons"), {}};
@@ -1884,7 +2121,7 @@ std::vector<Saved> savedFields() {  // freeze and no-clip always start off
         {"god", &S.god}, {"neverWanted", &S.neverWanted}, {"policeIgnore", &S.policeIgnore},
         {"everyoneIgnore", &S.everyoneIgnore}, {"noRagdoll", &S.noRagdoll}, {"invisible", &S.invisible},
         {"stamina", &S.stamina}, {"fastRun", &S.fastRun}, {"runRate", nullptr, &S.runRate, int(std::size(kRates))},
-        {"superJump", &S.superJump}, {"wanted", nullptr, &S.wanted, 6},
+        {"superJump", &S.superJump}, {"walkOnWater", &S.walkOnWater}, {"wanted", nullptr, &S.wanted, 6},
         {"explosiveAmmo", &S.explosiveAmmo}, {"oneShot", &S.oneShot}, {"infAmmo", &S.infAmmo},
         {"vehGod", &S.vehGod}, {"vehAutoRepair", &S.vehAutoRepair}, {"power", nullptr, &S.power, int(std::size(kPower))},
         {"seatbelt", &S.seatbelt}, {"vehInvisible", &S.vehInvisible}, {"enterSpawned", &S.enterSpawned},
@@ -2452,15 +2689,31 @@ void drawHud() {
 // writes by reading them back, open the menu for a while, log PASS/FAIL.
 bool selftestAsked() { return GetFileAttributesW(besideMe(L"ViceMenu.selftest").c_str()) != INVALID_FILE_ATTRIBUTES; }
 // A word in ViceMenu.selftest runs one part instead of the whole self-test: "garage" the Lua mods and Garage checks
-// (0.9.0), "model" Change model and what dying as another model does.
+// (0.9.0), "model" Change model and what dying as another model does, "edge" Change model, a story autosave while
+// changed, then 20 minutes of watching while the tester drives the story from the console; "guard" Change model,
+// then the game's own autosave, which must wait for Back to my own character and then go through; "phone" a tile of
+// phoneAppAdd on the phone, which it opens itself, and the frame rate without and with the tile; "marker" the map
+// markers of mapMarkerAdd, which stay 20 s for the tester to look at.
 bool selftestOnly(const char* word) {
     bool ok = false;
     return readFileText(besideMe(L"ViceMenu.selftest"), &ok).find(word) != std::string::npos;
 }
 
+int g_stPass, g_stFail;
 void check(const char* what, bool ok, const char* detail) {
     char b[1200];
     snprintf(b, sizeof(b), "selftest %s: %s (%s)", ok ? "PASS" : "FAIL", what, detail);
+    logLine(b);
+    (ok ? g_stPass : g_stFail)++;
+}
+// The last line: what a compatibility report quotes (docs/COMPAT.md). PART names a partial run.
+void selftestDone(const char* part = "") {
+    char layer[512] = "", build[128] = "", b[1024];
+    getLayerName(layer, sizeof(layer));
+    getGameBuildName(build, sizeof(build));
+    snprintf(b, sizeof(b), "selftest: done%s%s: %d PASS, %d FAIL; ViceHook %s; game build %u (%s); layer %s",
+             *part ? " " : "", part, g_stPass, g_stFail, hookBuild().c_str(), getGameVersion(),
+             build[0] ? build : "unknown", layer);
     logLine(b);
 }
 
@@ -2848,10 +3101,20 @@ void run() {
 
 }  // namespace gt
 
+// Out of the vehicle for a Change model check: as a player gets out, else by moving the ped (on 2026-12-12
+// CLEAR_PED_TASKS_IMMEDIATELY left a seated player in the car; SET_ENTITY_COORDS took him out).
+void leaveVehicleForTest() {
+    Vehicle car = myVehicle();
+    if (!car.valid()) return;
+    TASK::TASK_LEAVE_VEHICLE(me(), car, 16, Entity{}, 0, 0);
+    for (int i = 0; i < 40 && myVehicle().valid(); i++) WAIT(100);
+    if (myVehicle().valid()) teleport(me(), ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(car, vec(-3.f, 0, 0))), WAIT(500);
+}
+
 // Change model, then dying as that model: what the game does is logged for docs/research/player-model.md, then back.
 void selftestModelDeath() {
     char d[200];
-    if (myVehicle().valid()) TASK::CLEAR_PED_TASKS_IMMEDIATELY(me(), FALSE, FALSE), WAIT(1000);
+    leaveVehicleForTest();
     Ped own = me();
     uint64_t ownKey = modelKey(own);
     const SpawnModel* pm = findModel("a_f_m_aa_corporate_formal_mixed_high_00");
@@ -2888,7 +3151,264 @@ void selftestModelDeath() {
     logLine("selftest: picture model-back");
 }
 
+// What the game makes of a changed player: a story autosave while changed (queued as the game's own scripts queue it,
+// _QUEUE_SAVEGAME_OPERATION 0), then the player's ped, model and character hash every 10 s for 20 minutes, while the
+// tester starts a mission from the console (flow pass). A file ViceMenu.back beside the .asi asks for Back.
+void selftestEdge() {
+    char d[240];
+    auto state = [&](const std::string& when) {
+        Ped p = me();
+        snprintf(d, sizeof(d), "selftest: edge %s: ped %016llx:%016llx model %016llx character %08x dead %d; own exists %d, "
+                 "model ped exists %d", when.c_str(), (unsigned long long)p.a, (unsigned long long)p.b,
+                 (unsigned long long)modelKey(p), PLAYER::VI_GET_PLAYER_CHARACTER_HASH(PLAYER::GET_PLAYER_INDEX()),
+                 ENTITY::IS_ENTITY_DEAD(p), g_ownPed.valid() && ENTITY::DOES_ENTITY_EXIST(g_ownPed),
+                 g_modelPed.valid() && ENTITY::DOES_ENTITY_EXIST(g_modelPed));
+        logLine(d);
+    };
+    leaveVehicleForTest();
+    state("before");
+    const SpawnModel* pm = findModel("a_f_m_aa_corporate_formal_mixed_high_00");
+    bool changed = pm && changeModel(*pm);
+    check("edge: changed to an ambient ped", changed, changed ? "" : "refused");
+    state("changed");
+    if (!changed) return;
+    holdGameSaves(0);  // edge watches the game unguarded (guardSaves doesn't run during a self-test)
+    BOOL queued = MISC::_QUEUE_SAVEGAME_OPERATION(0);
+    int status = -1;
+    bool ran = false;
+    for (int i = 0; queued && i < 360; i++) {  // up to 3 minutes; it took 57 s on 2026-12-10
+        WAIT(500);
+        status = MISC::_GET_STATUS_OF_SAVEGAME_OPERATION(0);
+        if (status == 1) ran = true;
+        else if (ran) break;
+    }
+    snprintf(d, sizeof(d), "queued %d, seen running %d, status %d (0 saved, 2 failed)", queued, ran, status);
+    check("edge: a story autosave while changed", queued && ran && status == 0, d);
+    state("after the save");
+    logLine("selftest: picture edge-saved");
+    selftestDone("(edge: watching for 20 minutes)");
+    for (int t = 1; t <= 1200; t++) {
+        WAIT(1000);
+        if (t % 10 == 0) state("+" + std::to_string(t) + "s");
+        if (DeleteFileW(besideMe(L"ViceMenu.back").c_str())) {
+            bool back = backToOwn();
+            state(std::string("back ") + (back ? "done" : "refused"));
+        }
+    }
+    logLine("selftest: edge watch over");
+}
+
+// The save guard in game: changed, the game's own autosave (it comes about a minute after a load in free roam) is held
+// until ViceMenu has switched back, then goes through.
+// Frames a second over MS, as this script's fiber sees them (one WAIT(0) a frame).
+double framesPerSecond(DWORD ms) {
+    ULONGLONG start = GetTickCount64();
+    int n = 0;
+    for (; GetTickCount64() < start + ms; WAIT(0)) n++;
+    return n * 1000.0 / ms;
+}
+
+// The phone script's own EVENTS_UI_PEEK_MESSAGE calls, for selftestPhone: what has focus and what was selected.
+// A watcher runs on the game's thread: it only copies two cells out (the script's buffer may be gone) and returns.
+std::atomic<uint32_t> g_stPhoneFocus{0}, g_stPhoneSelect{0}, g_stPhoneSelectOn{0};
+bool copyCells(uint64_t at, uint64_t* out) {
+    __try {
+        out[0] = reinterpret_cast<const uint64_t*>(at)[0], out[1] = reinterpret_cast<const uint64_t*>(at)[1];
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+void phonePeek(uint64_t, const uint64_t* args, int argc, const uint64_t* ret) {
+    uint64_t cell[2];
+    if (argc < 2 || !ret || !(ret[0] & 0xFF) || static_cast<uint32_t>(args[0]) != 0xC44A10D7 /* CELLPHONE */ ||
+        !copyCells(args[1], cell))
+        return;
+    uint32_t event = static_cast<uint32_t>(cell[0]), param = static_cast<uint32_t>(cell[1]);
+    if (event == 0x984750E7) g_stPhoneFocus = param;                                            // ITEM_FOCUSED
+    if (event == 0xB841988C) g_stPhoneSelectOn = g_stPhoneFocus.load(), g_stPhoneSelect = param;  // ITEM_SELECTED
+}
+
+// phoneAppAdd in the game, with no tester at the keys: the phone is opened, the tile reached and selected by setting
+// the game's own controls (INPUT_* names from its UI files), and the phone script's events say what happened. The
+// id is no app's and the icon is the game's placeholder (APP_ICON_DEFAULT). Selecting the tile opens nothing without
+// a UI mod (examples/phone-app); what is checked is that the game reports the select on our id and carries on.
+void selftestPhone() {
+    const uint32_t id = 0x56485401;  // "VHT" 1
+    const uint32_t launch = 0xE15DE0A1;  // the home screen's select parameter, LaunchFocusedApp
+    const Hash phone = joaat("INPUT_PHONE");
+    char d[400];
+    if (lacks("phoneAppAdd") || lacks("phoneAppShown") || lacks("nativeWatch"))
+        return check("phone: this ViceHook has phoneAppAdd", false, "an older ViceHook.dll");
+    double before = framesPerSecond(20000);
+    bool added = phoneAppAdd(id, 0x7F76BAFA77B67264ull), watching = nativeWatch(0x0D8086C86FDC8EFCull, &phonePeek);
+    check("phone: phoneAppAdd takes a tile", added && watching && phoneAppShown(id) == 0, added ? "added, shown 0 times" : "FALSE");
+    if (!added || !watching) {
+        if (added) phoneAppRemove(id);
+        return;
+    }
+    setPerfLog(TRUE);  // the watcher's own cost goes to the log every 10 s while a tile is there (off again at the end)
+    double closed = framesPerSecond(20000);
+    int pad = 0;
+    auto press = [&](const char* control) {
+        BOOL took = FALSE;
+        for (int f = 0; f < 3; f++, WAIT(0)) took |= PAD::SET_CONTROL_VALUE_NEXT_FRAME(pad, joaat(control), 1.0f);
+        for (ULONGLONG t = GetTickCount64(); GetTickCount64() < t + 500;) WAIT(0);
+        return took;
+    };
+    int tries = 0;
+    BOOL took = FALSE;
+    for (; phoneAppShown(id) < 1 && tries < 6; tries++) {  // pads 0, 1, 2, twice
+        pad = tries % 3;
+        took = press("INPUT_PHONE");
+        for (ULONGLONG t = GetTickCount64(); phoneAppShown(id) < 1 && GetTickCount64() < t + 5000;) WAIT(100);
+    }
+    int shown = phoneAppShown(id);
+    snprintf(d, sizeof(d), "shown %d times; INPUT_PHONE %08X set on pad %d (try %d), the native said %d", shown, phone, pad, tries, took);
+    check("phone: the tile is in the list once the phone is open", shown >= 1, d);
+    double open = shown >= 1 ? framesPerSecond(20000) : 0;
+    snprintf(d, sizeof(d), "selftest: phone: frames a second over 20 s: %.1f without a tile, %.1f with one (phone closed), %.1f with the phone open",
+             before, closed, open);
+    logLine(d);
+    if (shown >= 1) {
+        // Ours is the last tile, four to a row: down to the last row, then right; then right again in case the rows differ.
+        std::string path;
+        static const char* const kMoves[] = {"INPUT_GAME_MENU_DOWN", "INPUT_GAME_MENU_DOWN", "INPUT_GAME_MENU_DOWN",
+                                             "INPUT_GAME_MENU_RIGHT", "INPUT_GAME_MENU_RIGHT", "INPUT_GAME_MENU_RIGHT",
+                                             "INPUT_GAME_MENU_RIGHT", "INPUT_GAME_MENU_RIGHT", "INPUT_GAME_MENU_RIGHT"};
+        for (size_t m = 0; g_stPhoneFocus != id && m < std::size(kMoves); m++) {
+            press(kMoves[m]);
+            char b[40];
+            snprintf(b, sizeof(b), " %s>%08X", kMoves[m] + 16, g_stPhoneFocus.load());
+            path += b;
+        }
+        snprintf(d, sizeof(d), "focus %08X after:%s", g_stPhoneFocus.load(), path.c_str());
+        check("phone: the tile takes focus, and ITEM_FOCUSED carries its id", g_stPhoneFocus == id, d);
+        if (g_stPhoneFocus == id) {
+            g_stPhoneSelect = 0;
+            press("INPUT_GAME_MENU_ACCEPT");
+            snprintf(d, sizeof(d), "ITEM_SELECTED %08X while %08X had focus", g_stPhoneSelect.load(), g_stPhoneSelectOn.load());
+            check("phone: selecting the tile is reported on its id", g_stPhoneSelect == launch && g_stPhoneSelectOn == id, d);
+            press("INPUT_GAME_MENU_LEFT");
+            snprintf(d, sizeof(d), "focus %08X after a move left", g_stPhoneFocus.load());
+            check("phone: the home screen still works after the select", g_stPhoneFocus != id && g_stPhoneFocus != 0, d);
+        }
+    }
+    check("phone: phoneAppRemove takes it off", phoneAppRemove(id) && phoneAppShown(id) == -1, "");
+    setPerfLog(FALSE);
+    if (shown >= 1) press("INPUT_GAME_MENU_CANCEL");  // put the phone away (unopened, it would go to the game)
+}
+
+// mapMarkerAdd in the game: three markers 60 m from the player and one on a spawned ped, read back with
+// GET_BLIP_COORDS (which gives 0, 0, 0 for a marker the game does not have). They stay 20 s, for a tester's eyes.
+void selftestMarker() {
+    char d[300];
+    if (lacks("mapMarkerAdd")) return check("marker: this ViceHook has mapMarkerAdd", false, "an older ViceHook.dll");
+    const Vector3 p = ENTITY::GET_ENTITY_COORDS(me(), FALSE);
+    auto at = [&](float dx, float dy) { Vector3 v = p; v.x += dx, v.y += dy; return v; };
+    auto dist = [](Vector3 a, Vector3 b) { return sqrtf((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); };
+    int north = mapMarkerAdd(at(60, 0), 0);
+    Vector3 got = HUD::GET_BLIP_COORDS(north);
+    snprintf(d, sizeof(d), "id %d, %.1f m from where it was put", north, dist(got, at(60, 0)));
+    check("marker: mapMarkerAdd gives an id, and the game has the marker there", north && dist(got, at(60, 0)) < 2, d);
+    BOOL moved = mapMarkerMove(north, at(0, 60));
+    got = HUD::GET_BLIP_COORDS(north);
+    snprintf(d, sizeof(d), "moved %d, %.1f m from the new place", moved, dist(got, at(0, 60)));
+    check("marker: mapMarkerMove moves it", moved && dist(got, at(0, 60)) < 2, d);
+    const SpawnModel* sm = findModel("a_f_m_aa_corporate_formal_mixed_high_00");
+    Entity ped = sm ? spawnModel(SPAWN_PED, *sm) : Entity{};
+    int onPed = ped.valid() ? mapMarkerAddForEntity(ped, VH_MARKER_FRIENDLY) : 0;
+    WAIT(500);
+    got = HUD::GET_BLIP_COORDS(onPed);
+    const Vector3 pedAt = ped.valid() ? ENTITY::GET_ENTITY_COORDS(ped, FALSE) : Vector3{};
+    snprintf(d, sizeof(d), "ped %d, id %d, %.1f m from the ped", ped.valid(), onPed, dist(got, pedAt));
+    check("marker: mapMarkerAddForEntity gives one that is where the ped is", onPed && dist(got, pedAt) < 5, d);
+    if (ped.valid()) {  // ViceHook moves it each frame: move the ped 30 m and look again
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ped, vec(pedAt.x + 30, pedAt.y, pedAt.z), FALSE, FALSE, FALSE, 0.f);
+        WAIT(500);
+        const Vector3 movedTo = ENTITY::GET_ENTITY_COORDS(ped, FALSE);
+        got = HUD::GET_BLIP_COORDS(onPed);
+        snprintf(d, sizeof(d), "ped moved %.1f m, the marker is %.1f m from it", dist(movedTo, pedAt), dist(got, movedTo));
+        check("marker: the ped's marker follows it", onPed && dist(movedTo, pedAt) > 20 && dist(got, movedTo) < 5, d);
+    }
+    int east = mapMarkerAdd(at(60, 0), VH_MARKER_OBJECTIVE), west = mapMarkerAdd(at(-60, 0), VH_MARKER_SAFEHOUSE);
+    int south = mapMarkerAdd(at(0, -60), VH_MARKER_FRIENDLY);
+    BOOL named = !lacks("mapMarkerName") && mapMarkerName(south, joaat("CT_CONTACTS"));
+    snprintf(d, sizeof(d), "id %d, said %d; a name for an id not given said %d", south, named,
+             !lacks("mapMarkerName") && mapMarkerName(123456789, joaat("CT_CONTACTS")));
+    check("marker: mapMarkerName takes a name (60 m south: a blue dot the map names Contacts)",
+          south && named && !mapMarkerName(123456789, joaat("CT_CONTACTS")), d);
+    snprintf(d, sizeof(d), "selftest: marker: on the map for 20 s: 60 m north a pin (id %d), on the ped a blue dot (id %d), "
+             "60 m east a pink dot (id %d), 60 m west a house (id %d)", north, onPed, east, west);
+    logLine(d);
+    showNotification("Self-test: five markers are on the map for 20 s");
+    WAIT(20000);
+    int removed = 0, left = 0, made = 0;
+    for (int id : {north, onPed, east, west, south}) {
+        if (!id) continue;
+        made++;
+        removed += mapMarkerRemove(id) ? 1 : 0;
+        const Vector3 c = HUD::GET_BLIP_COORDS(id);
+        left += c.x != 0 || c.y != 0 || c.z != 0;
+    }
+    snprintf(d, sizeof(d), "%d made, %d removed, %d still in the game; a second remove said %d", made, removed, left,
+             mapMarkerRemove(north));
+    check("marker: mapMarkerRemove takes each off, and refuses an id it no longer has", made == 5 && removed == made && !left &&
+          !mapMarkerRemove(north), d);
+}
+
+void selftestGuard() {
+    char d[240];
+    leaveVehicleForTest();
+    Ped own = me();
+    const SpawnModel* pm = findModel("a_f_m_aa_corporate_formal_mixed_high_00");
+    bool changed = pm && changeModel(*pm);
+    check("guard: changed to an ambient ped", changed, changed ? "" : "refused");
+    if (!changed) return;
+    uint32_t seen = 0;
+    ULONGLONG start = GetTickCount64(), backAt = 0;
+    for (; GetTickCount64() < start + 300000 && (!backAt || GetTickCount64() < backAt + 8000); WAIT(100)) {
+        uint32_t w = guardSaves();
+        if (w != 0xFFFFFFFFu) seen |= w;
+        if (!backAt && !g_ownPed.valid()) {
+            backAt = GetTickCount64();
+            snprintf(d, sizeof(d), "selftest: guard: back after %llu s, saves waiting 0x%X", (backAt - start) / 1000, seen);
+            logLine(d);
+        }
+    }
+    uint32_t left = holdGameSaves(0);
+    int character = PLAYER::VI_GET_PLAYER_CHARACTER_HASH(PLAYER::GET_PLAYER_INDEX());
+    snprintf(d, sizeof(d), "saves waited 0x%X, back %d, own again %d, character %08x, still held %u, status %d/%d, autosave %d",
+             seen, backAt != 0, sameEntity(me(), own), character, left, MISC::_GET_STATUS_OF_SAVEGAME_OPERATION(0),
+             MISC::_GET_STATUS_OF_SAVEGAME_OPERATION(1), autosaveRunning());
+    check("guard: the game's autosave waited for Back to my own character, then went through",
+          (seen & 4) && backAt && sameEntity(me(), own) && character != 0 && left == 0, d);
+    logLine("selftest: picture guard-back");
+}
+
+std::atomic<int> g_timerWatched;
+void timerWatcher(uint64_t, const uint64_t*, int, const uint64_t*) { g_timerWatched++; }
+
+// nativeWatch on GET_GAME_TIMER: my own calls must not show; how often the game's scripts call it is only reported.
+void selftestWatch() {
+    BOOL ok = nativeWatch(0x582C0998B0981713ull, &timerWatcher);
+    gt::pump(2000);
+    int game = g_timerWatched;
+    for (int i = 0; i < 50; i++) MISC::GET_GAME_TIMER();
+    int mine = g_timerWatched - game;
+    char d[120];
+    snprintf(d, sizeof(d), "registered %d, %d calls by game scripts in 2 s, %d more during 50 of mine", ok, game, mine);
+    check("watch: nativeWatch takes GET_GAME_TIMER and doesn't show my own calls", ok && mine == 0, d);
+}
+
 void selftest() {
+    // Checked when the plugins are reloaded (Insert) after the self-test: natives work in an unload handler.
+    unloadHandlerRegister(g_module, [] {
+        char d[96];
+        Vector3 at = ENTITY::GET_ENTITY_COORDS(me(), FALSE);
+        snprintf(d, sizeof(d), "player ped valid %d at %.1f %.1f %.1f", me().valid(), at.x, at.y, at.z);
+        check("unload handler: natives work before the reload unloads ViceMenu", me().valid() && (at.x != 0 || at.y != 0), d);
+    });
     logLine("selftest: waiting for the player ped");
     for (int i = 0; !me().valid(); i++) {
         if (i % 20 == 0) logLine("selftest: no player ped yet");
@@ -2898,16 +3418,36 @@ void selftest() {
     gt::start();
     gt::pump(15000);  // let the world settle after loading (Garage may bring the last car back meanwhile)
     // Garage first: the checks after teleport the player, and the last car comes back while the player is near.
+    if (selftestOnly("edge")) {
+        selftestEdge();
+        return;
+    }
+    if (selftestOnly("guard")) {
+        selftestGuard();
+        selftestDone("(part)");
+        return;
+    }
+    if (selftestOnly("phone")) {
+        selftestPhone();
+        selftestDone("(part)");
+        return;
+    }
+    if (selftestOnly("marker")) {
+        selftestMarker();
+        selftestDone("(part)");
+        return;
+    }
     if (selftestOnly("model")) {
         selftestModelDeath();
-        logLine("selftest: done");
+        selftestDone("(part)");
         return;
     }
     gt::run();
     if (selftestOnly("garage")) {
-        logLine("selftest: done");
+        selftestDone("(part)");
         return;
     }
+    selftestWatch();
     char d[160];
     Ped p = me();
     Vector3 pos = ENTITY::GET_ENTITY_COORDS(p, FALSE);
@@ -2959,8 +3499,11 @@ void selftest() {
         const SpawnModel* sm = findModel(n);
         int kind = !sm ? -1 : n[0] == 'p' ? SPAWN_OBJECT : n[0] == 'a' ? SPAWN_PED : SPAWN_VEHICLE;
         Entity e = sm ? spawnModel(kind, *sm) : Entity{};
-        snprintf(d, sizeof(d), "%s %016llx:%016llx", n, (unsigned long long)e.a, (unsigned long long)e.b);
-        check(kind == SPAWN_OBJECT ? "spawn prop" : kind == SPAWN_PED ? "spawn ped" : "spawn vehicle", e.valid(), d);
+        BOOL seen = e.valid() && ENTITY::IS_ENTITY_VISIBLE(e);  // a ped the game made was there, but hidden
+        snprintf(d, sizeof(d), "%s %016llx:%016llx visible %d", n, (unsigned long long)e.a, (unsigned long long)e.b, seen);
+        // a vehicle reads not visible the moment it is made and visible seconds later (seen in game 2026-12-14)
+        check(kind == SPAWN_OBJECT ? "spawn prop" : kind == SPAWN_PED ? "spawn ped" : "spawn vehicle",
+              kind == SPAWN_VEHICLE ? e.valid() : seen, d);
     }
     WAIT(500);  // the spawned car (we are in it) settles
     check("looks: in the spawned vehicle to paint it", myVehicle().valid() && applyLook(0, 1), "paint 1 option 2");
@@ -3001,11 +3544,51 @@ void selftest() {
     int pistols = giveGroups(0, 1);
     snprintf(d, sizeof(d), "%d of %d %s", pistols, kWeapons[0].count, kWeapons[0].title);
     check("give a whole weapon group", pistols == kWeapons[0].count, d);
-    if (getGameVersion() == kStoryBuild) {
+    {
+        // getTextWidth: a bar as wide as it says under a text, and the same text right-aligned to the bar's end.
+        const char* sample = "getTextWidth: this bar is as wide as this text";
+        float one = getTextWidth("Vice", 0.03f), two = getTextWidth("ViceVice", 0.03f), wide = getTextWidth(sample, 0.03f);
+        snprintf(d, sizeof(d), "Vice %.4f, ViceVice %.4f, the sample %.4f of the window's width; empty %.4f", one, two, wide,
+                 getTextWidth("", 0.03f));
+        check("overlay: getTextWidth measures text", one > 0 && std::abs(two - 2 * one) < 0.1f * one && wide > two &&
+                                                         wide < 1 && getTextWidth("", 0.03f) == 0, d);
+        logLine("selftest: picture text-width");
+        for (ULONGLONG until = GetTickCount64() + 3000; GetTickCount64() < until;) {
+            drawRect(0.3f, 0.3f, wide, 0.09f, 0x0E1118E8);
+            drawText(sample, 0.3f, 0.3f, 0.03f, 0xFFFFFFFF, 0);
+            drawText(sample, 0.3f + wide, 0.345f, 0.03f, 0x2EE6D6FF, 2);
+            WAIT(0);
+        }
+    }
+    if (gameStoryKnown()) {
         bool ok = false;
         std::string status = flowText("", &ok);
         snprintf(d, sizeof(d), "%.150s", status.substr(0, status.find('\n')).c_str());
         check("story: flow status", ok && !status.empty(), d);
+        // The flow exports. The script thread of a frame may not run the story program: a few frames are tried.
+        VhFlow fl{}, stopped{}, started{};
+        BOOL read = FALSE;
+        for (int i = 0; i < 100 && !(read = getFlowState(&fl)); i++) WAIT(0);
+        static uint32_t nodes[5000];
+        int count = getFlowActiveNodes(nodes, static_cast<int>(std::size(nodes)));
+        snprintf(d, sizeof(d), "read %d: running %d ticking %d busy %d active %d; getFlowActiveNodes %d, first %08X",
+                 read, fl.running, fl.ticking, fl.busy, fl.activeNodes, count, count > 0 ? nodes[0] : 0);
+        check("story: getFlowState and getFlowActiveNodes agree", read && count == fl.activeNodes && count > 0, d);
+        // Stop and start only from free roam (running, ticking, no jump). StopFlow clears ticking too (seen in game
+        // 2026-12-14), so setFlowRunning starts what it stopped itself; `flow start` puts the flow back if it doesn't.
+        if (read && fl.running && fl.ticking && !fl.busy) {
+            BOOL stop = FALSE, start = FALSE;
+            for (int i = 0; i < 100 && !(stop = setFlowRunning(FALSE)); i++) WAIT(0);
+            for (int i = 0; i < 100 && !getFlowState(&stopped); i++) WAIT(0);
+            for (int i = 0; i < 100 && !(start = setFlowRunning(TRUE)); i++) WAIT(0);
+            if (!start) flowText("start");
+            for (int i = 0; i < 100 && !getFlowState(&started); i++) WAIT(0);
+            snprintf(d, sizeof(d), "stop %d: running %d ticking %d; start %d: running %d ticking %d", stop,
+                     stopped.running, stopped.ticking, start, started.running, started.ticking);
+            check("story: setFlowRunning stops and starts the flow", stop && !stopped.running && start && started.running, d);
+        } else {
+            logLine("selftest: setFlowRunning not tried: the flow is not running, ticking and idle");
+        }
     }
     // 0.8.0: saved positions, a landmark, the prop editor and its sets, performance parts. Each is put back after.
     {
@@ -3022,7 +3605,8 @@ void selftest() {
         std::vector<vm::Place> reread = vm::readPlaces(vm::Ini::parse(settingsText()), &bad);
         snprintf(d, sizeof(d), "%zu -> %zu positions, back at %.1f %.1f %.1f (saved %.1f %.1f %.1f), ini reads %zu, %d bad", places,
                  g_places.size(), there.x, there.y, there.z, here.x, here.y, here.z, reread.size(), bad);
-        check("saved position: named, gone to, in the ini", g_places.size() == places + 1 && std::fabs(there.z - here.z) < 1.f &&
+        // 1.5 m: saved in a car that has just been spawned, it is still settling (1.1 m off under VIctory, 2026-12-12)
+        check("saved position: named, gone to, in the ini", g_places.size() == places + 1 && std::fabs(there.z - here.z) < 1.5f &&
                   reread.size() == g_places.size() && reread.back().name == "Selftest spot", d);
         g_places.resize(places);
         const Landmark& lm = kLandmarks[0];
@@ -3177,7 +3761,8 @@ void selftest() {
         logLine(("selftest: clipboard after Copy for bug report: " + copied).c_str());
         snprintf(d, sizeof(d), "selected %d, %zu chars, starts \"%.20s\"", onCopy, copied.size(), copied.c_str());
         check("about: Copy for bug report puts the lines on the clipboard",
-              onCopy && copied.rfind("ViceHook 0.9.0 / Game build: ", 0) == 0 && copied.find("Natives bound: ") != std::string::npos &&
+              onCopy && copied.rfind("ViceHook " + hookBuild() + " / Game build: ", 0) == 0 &&
+                  copied.find("Natives bound: ") != std::string::npos &&
                   copied.find("Log: ") != std::string::npos,
               d);
         // About.
@@ -3186,7 +3771,7 @@ void selftest() {
         for (auto& l : about) joined += l + " | ";
         snprintf(d, sizeof(d), "%.240s", joined.c_str());
         check("about page", getNativeCount() > 6000 && joined.find("unknown layer") == std::string::npos &&
-                                  joined.find("Patterns: 6 of 6 engine patterns resolved") != std::string::npos,
+                                  joined.find("Patterns: 7 of 7 engine patterns resolved") != std::string::npos,
               d);
         g_bind = keep;
         g_updateAnswer = answer;
@@ -3241,12 +3826,7 @@ void selftest() {
         g_lastSaved.clear();  // written again from memory, whatever the step left in the file
         saveSettings(true);
         Vehicle car = myVehicle();
-        if (car.valid()) {  // Change model wants the player on foot
-            TASK::TASK_LEAVE_VEHICLE(me(), car, 16, Entity{}, 0, 0);
-            for (int i = 0; i < 40 && myVehicle().valid(); i++) WAIT(100);
-            if (myVehicle().valid()) TASK::CLEAR_PED_TASKS_IMMEDIATELY(me(), FALSE, FALSE), WAIT(500);
-            if (myVehicle().valid()) teleport(me(), ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(car, vec(-3.f, 0, 0))), WAIT(500);
-        }
+        leaveVehicleForTest();  // Change model wants the player on foot
         Ped own = me();
         uint64_t ownKey = modelKey(own);
         const SpawnModel* pm = findModel("a_f_m_aa_corporate_formal_mixed_high_00");
@@ -3329,7 +3909,7 @@ void selftest() {
     refreshPages();
     g_stack = {0};
     g_open = false;
-    logLine("selftest: done");
+    selftestDone();
 }
 
 void scriptMain() {
@@ -3359,6 +3939,7 @@ void scriptMain() {
             g_luaReload = false;
             reloadLua();
         }
+        readHookKeys();
         handleInput();
         g_lua.frame();
         tickHeld();
@@ -3373,18 +3954,77 @@ void scriptMain() {
         drawHud();
         saveSettings(false);
         if (restored) watchSettings();
+        guardSaves();
         WAIT(0);
+    }
+}
+
+// The script under a ViceHook.dll that lacks some of ViceMenu's imports (DllMain logged which): no menu, Lua mods,
+// update check or ini writes, only a toast at start and on each press of the open key. It calls only the exports
+// DllMain checked, and showNotification where there is one (notifyText); loadSettings and pickLanguage only parse.
+void oldHostMain() {
+    loadSettings();  // the open key and the language
+    pickLanguage();
+    g_bind.hot.clear();  // hotkeys do nothing here (onKey would only queue them)
+    uint32_t v = getHookVersion();
+    for (;;) {  // two short lines: a toast's box is 0.30 of the window wide, and the log line has the rest
+        notifyf("ViceHook %d.%d.%d can't run this ViceMenu: see ViceHook.log", v >> 16, (v >> 8) & 0xFF, v & 0xFF);
+        notify("Get ViceHook from github.com/0x000NULL/vicehook/releases");
+        while (!take(K_OPEN)) WAIT(0);
+    }
+}
+
+// One ViceHook.log line: the ViceHook.dll ViceMenu bound to, found by an address in it (another copy may be loaded,
+// or sit beside ViceMenu), and the exports it lacks.
+void logLacks() {
+    wchar_t path[MAX_PATH] = L"?";
+    HMODULE host;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&scriptRegister), &host))
+        GetModuleFileNameW(host, path, MAX_PATH);
+    uint32_t v = getHookVersion();
+    char version[64];
+    snprintf(version, sizeof(version), " (it reports ViceHook %u.%u.%u) lacks ", v >> 16, (v >> 8) & 0xFF, v & 0xFF);
+    std::string line = "ViceMenu: " + narrow(path) + version;
+    for (size_t i = 0; i < g_lackCount; i++) line += (i ? ", " : "") + std::string(g_lacks[i]);
+    line += ": it is older than this ViceMenu, or another project's build, and a mod's installer may have replaced it. "
+            "ViceMenu stays off: get ViceHook from github.com/0x000NULL/vicehook/releases";
+    logLine(line.c_str());
+}
+
+// Binds every ViceHook.dll import now, so onDelayFail notes each one it lacks; false when no ViceHook.dll loads (the
+// helper raises). The helper's reference to ViceHook.dll is never released, as ViceHook itself is never unloaded.
+// No C++ objects here: __try can't share a function with them (C2712; ViceMenu builds with /EHsc).
+// shortcut: when an ASI loader loads ViceMenu before ViceHook (the untested PC path), this loads ViceHook.dll inside
+// DllMain, from the exe's folder (the helper's LoadLibraryEx gets no path), not ViceMenu's; give the helper a notify
+// hook that loads it from beside ViceMenu.asi if a PC layout puts them apart.
+bool bindViceHook() {
+    __try {
+        return SUCCEEDED(__HrLoadAllImportsForDll("ViceHook.dll"));  // spelled as in the import table: case-sensitive
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
     }
 }
 
 }  // namespace
 
+// The delay-load helper asks onDelayFail when an export is missing.
+extern "C" const PfnDliHook __pfnDliFailureHook2 = onDelayFail;
+
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
+        if (!bindViceHook()) return FALSE;
+        // What DllMain and oldHostMain call, which every ViceHook since 0.1.0 exports. A DLL without one of them isn't
+        // ViceHook at all: call nothing, and the load fails.
+        for (const char* f : {"scriptRegister", "scriptUnregister", "scriptWait", "keyboardHandlerRegister",
+                              "keyboardHandlerUnregister", "logLine", "getHookVersion"})
+            if (lacks(f)) return FALSE;
+        g_bound = true;
         g_module = module;
-        scriptRegister(module, scriptMain);
+        if (g_lackCount) logLacks();
+        scriptRegister(module, g_lackCount ? oldHostMain : scriptMain);
         keyboardHandlerRegister(onKey);
-    } else if (reason == DLL_PROCESS_DETACH) {
+    } else if (reason == DLL_PROCESS_DETACH && g_bound) {  // also sent after a failed attach, maybe with nothing bound
         scriptUnregister(module);
         keyboardHandlerUnregister(onKey);
     }
